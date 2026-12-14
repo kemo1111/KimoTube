@@ -2,6 +2,7 @@ package com.kemo1111.kimotube.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -16,6 +17,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -28,6 +30,9 @@ import com.kemo1111.kimotube.data.NewPipeDownloader
 /**
  * Hosts playback so audio keeps going when the app is in the background, with the
  * media notification and lock screen controls that come with a media session.
+ *
+ * Caption tracks are handed to the player up front, so switching between them later is a
+ * track selection change rather than a fresh load and a lost position.
  */
 class PlaybackService : MediaSessionService() {
 
@@ -91,6 +96,7 @@ class PlaybackService : MediaSessionService() {
             .build()
     }
 
+    @Suppress("DEPRECATION")
     private fun applySource(args: Bundle) {
         val exoPlayer = player ?: return
         val kind = args.getString(ARG_KIND).orEmpty()
@@ -107,15 +113,20 @@ class PlaybackService : MediaSessionService() {
         val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
 
         val metadata = MediaMetadata.Builder().setTitle(title).build()
+        // The screen builds the same key from the same fields and skips re-sending a source
+        // that is already playing, so coming back from the mini player does not restart it.
+        val mediaId = "$kind|$videoUrl|$audioUrl"
+
         fun mediaItem(url: String) = MediaItem.Builder()
             .setUri(url)
+            .setMediaId(mediaId)
             .setMediaMetadata(metadata)
             .build()
 
         fun progressive(url: String) = ProgressiveMediaSource.Factory(dataSourceFactory)
             .createMediaSource(mediaItem(url))
 
-        val source: MediaSource = when (kind) {
+        val base: MediaSource = when (kind) {
             "AUTO_HLS" -> HlsMediaSource.Factory(dataSourceFactory)
                 .createMediaSource(mediaItem(videoUrl))
             "AUTO_DASH" -> DashMediaSource.Factory(dataSourceFactory)
@@ -124,6 +135,29 @@ class PlaybackService : MediaSessionService() {
             "MERGED" -> MergingMediaSource(progressive(videoUrl), progressive(audioUrl))
             "AUDIO_ONLY" -> progressive(audioUrl)
             else -> progressive(videoUrl)
+        }
+
+        val subtitleBundles: List<Bundle> =
+            args.getParcelableArrayList<Bundle>(ARG_SUBTITLES).orEmpty().filterNotNull()
+        val subtitleSources = subtitleBundles.mapNotNull { bundle ->
+            val url = bundle.getString(ARG_SUB_URL).orEmpty()
+            if (url.isBlank()) return@mapNotNull null
+            val configuration = MediaItem.SubtitleConfiguration.Builder(Uri.parse(url))
+                .setId(bundle.getString(ARG_SUB_ID).orEmpty())
+                .setMimeType(bundle.getString(ARG_SUB_MIME).orEmpty())
+                .setLanguage(bundle.getString(ARG_SUB_LANGUAGE))
+                .setLabel(bundle.getString(ARG_SUB_LABEL))
+                .setSelectionFlags(0)
+                .build()
+            SingleSampleMediaSource.Factory(dataSourceFactory)
+                .setTreatLoadErrorsAsEndOfStream(true)
+                .createMediaSource(configuration, C.TIME_UNSET)
+        }
+
+        val source: MediaSource = if (subtitleSources.isEmpty()) {
+            base
+        } else {
+            MergingMediaSource(*(listOf(base) + subtitleSources).toTypedArray())
         }
 
         exoPlayer.setMediaSource(source, startPosition)
@@ -155,5 +189,15 @@ class PlaybackService : MediaSessionService() {
         const val ARG_AUDIO_URL = "audioUrl"
         const val ARG_TITLE = "title"
         const val ARG_POSITION_MS = "positionMs"
+        const val ARG_SUBTITLES = "subtitles"
+        const val ARG_SUB_ID = "id"
+        const val ARG_SUB_URL = "url"
+        const val ARG_SUB_MIME = "mime"
+        const val ARG_SUB_LANGUAGE = "language"
+        const val ARG_SUB_LABEL = "label"
+
+        /** The key the player and the screen both use to recognise the same stream. */
+        fun sourceKey(kind: String, videoUrl: String?, audioUrl: String?): String =
+            kind + "|" + videoUrl.orEmpty() + "|" + audioUrl.orEmpty()
     }
 }

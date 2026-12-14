@@ -133,6 +133,22 @@ class MainViewModel : ViewModel() {
     private val _qualityPreference = MutableStateFlow(Settings.preferredQuality)
     val qualityPreference: StateFlow<String> = _qualityPreference.asStateFlow()
 
+    private val _homeRefreshing = MutableStateFlow(false)
+    val homeRefreshing: StateFlow<Boolean> = _homeRefreshing.asStateFlow()
+
+    private val _searchRefreshing = MutableStateFlow(false)
+    val searchRefreshing: StateFlow<Boolean> = _searchRefreshing.asStateFlow()
+
+    private val _subscriptionsRefreshing = MutableStateFlow(false)
+    val subscriptionsRefreshing: StateFlow<Boolean> = _subscriptionsRefreshing.asStateFlow()
+
+    private val _channelRefreshing = MutableStateFlow(false)
+    val channelRefreshing: StateFlow<Boolean> = _channelRefreshing.asStateFlow()
+
+    /** The video that keeps playing in the mini player after leaving the watch screen. */
+    private val _miniPlayer = MutableStateFlow<WatchUiState.Content?>(null)
+    val miniPlayer: StateFlow<WatchUiState.Content?> = _miniPlayer.asStateFlow()
+
     private val _localePreference = MutableStateFlow(
         if (Settings.contentLanguage.isBlank()) "" else Settings.contentLanguage + "|" + Settings.contentCountry
     )
@@ -158,6 +174,8 @@ class MainViewModel : ViewModel() {
 
     private var activeFeed = FeedTarget.Home
     private var lastWatchUrl: String? = null
+    private var lastQuery: String = ""
+    private var lastChannelUrl: String = ""
 
     init {
         loadHome()
@@ -176,6 +194,7 @@ class MainViewModel : ViewModel() {
         val query = rawQuery.trim()
         if (query.isEmpty()) return
         activeFeed = FeedTarget.Search
+        lastQuery = query
         _search.value = FeedUiState.Loading
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -210,6 +229,7 @@ class MainViewModel : ViewModel() {
 
     fun openVideo(url: String) {
         lastWatchUrl = url
+        _miniPlayer.value = null
         _watch.value = WatchUiState.Loading
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { repository.loadVideo(url) } }
@@ -244,6 +264,101 @@ class MainViewModel : ViewModel() {
 
     fun closeVideo() {
         _watch.value = WatchUiState.Idle
+    }
+
+    /** Leaves the watch screen but keeps the video playing in the mini player. */
+    fun minimizeVideo() {
+        val current = _watch.value
+        if (current is WatchUiState.Content) _miniPlayer.value = current
+        _watch.value = WatchUiState.Idle
+    }
+
+    fun restoreMiniPlayer() {
+        val current = _miniPlayer.value ?: return
+        _watch.value = current
+        _miniPlayer.value = null
+    }
+
+    fun closeMiniPlayer() {
+        _miniPlayer.value = null
+        _watch.value = WatchUiState.Idle
+    }
+
+    /** Pull-to-refresh for the home feed: keeps what is on screen until the new list arrives. */
+    fun refreshHome() {
+        if (_homeRefreshing.value) return
+        _homeRefreshing.value = true
+        activeFeed = FeedTarget.Home
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { repository.loadHome() } }
+            result.onSuccess { feed ->
+                _home.value = FeedUiState.Content(feed.items, false, feed.hasMore)
+            }.onFailure { error ->
+                if (_home.value !is FeedUiState.Content) {
+                    _home.value = FeedUiState.Error(error.readableMessage())
+                }
+            }
+            _homeRefreshing.value = false
+        }
+    }
+
+    fun refreshSearch() {
+        val query = lastQuery.trim()
+        if (query.isEmpty() || _searchRefreshing.value) return
+        _searchRefreshing.value = true
+        activeFeed = FeedTarget.Search
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    repository.search(
+                        query = query,
+                        contentFilter = Settings.searchContentFilter,
+                        sortFilter = Settings.searchSort,
+                    )
+                }
+            }
+            result.onSuccess { feed ->
+                _search.value = FeedUiState.Content(feed.items, false, feed.hasMore)
+            }.onFailure { error ->
+                if (_search.value !is FeedUiState.Content) {
+                    _search.value = FeedUiState.Error(error.readableMessage())
+                }
+            }
+            _searchRefreshing.value = false
+        }
+    }
+
+    fun refreshSubscriptionsFeed() {
+        if (_subscriptionsRefreshing.value) return
+        _subscriptionsRefreshing.value = true
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { repository.subscriptionFeed() } }
+            result.onSuccess { feed ->
+                _subscriptionsFeed.value = FeedUiState.Content(feed.items, false, false)
+            }.onFailure { error ->
+                if (_subscriptionsFeed.value !is FeedUiState.Content) {
+                    _subscriptionsFeed.value = FeedUiState.Error(error.readableMessage())
+                }
+            }
+            _subscriptionsRefreshing.value = false
+        }
+    }
+
+    fun refreshChannel() {
+        val url = lastChannelUrl
+        if (url.isBlank() || _channelRefreshing.value) return
+        _channelRefreshing.value = true
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { repository.channel(url) } }
+            result.onSuccess { page ->
+                _channel.value = ChannelUiState.Content(page.header, page.videos, false, page.hasMore)
+            }.onFailure { error ->
+                if (_channel.value !is ChannelUiState.Content) {
+                    _channel.value = ChannelUiState.Error(error.readableMessage())
+                }
+            }
+            _channelRefreshing.value = false
+        }
     }
 
     /** Remember the quality the user picked and apply it to the video on screen now. */
@@ -284,6 +399,7 @@ class MainViewModel : ViewModel() {
 
     fun openChannel(url: String) {
         if (url.isBlank()) return
+        lastChannelUrl = url
         _channel.value = ChannelUiState.Loading
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { repository.channel(url) } }

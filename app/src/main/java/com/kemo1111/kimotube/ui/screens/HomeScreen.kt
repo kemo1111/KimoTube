@@ -12,11 +12,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -25,6 +30,7 @@ import com.kemo1111.kimotube.ui.components.ErrorBox
 import com.kemo1111.kimotube.ui.components.LoadingBox
 import com.kemo1111.kimotube.ui.components.VideoCardItem
 import com.kemo1111.kimotube.ui.theme.YtBackground
+import com.kemo1111.kimotube.ui.theme.YtRed
 import com.kemo1111.kimotube.ui.theme.YtSurfaceElevated
 import com.kemo1111.kimotube.ui.theme.YtTextPrimary
 
@@ -39,42 +45,64 @@ private val CATEGORIES = listOf(
     "Sports",
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: FeedUiState,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
     onVideoClick: (String) -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
     onCategoryClick: (String) -> Unit,
 ) {
-    LazyColumn(
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = onRefresh,
+        state = pullState,
         modifier = Modifier
             .fillMaxSize()
-            .background(YtBackground)
+            .background(YtBackground),
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = refreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = YtSurfaceElevated,
+                color = YtRed
+            )
+        }
     ) {
-        item { CategoryChips(onCategoryClick) }
-        when (state) {
-            is FeedUiState.Loading -> item { LoadingBox() }
-            is FeedUiState.Error -> item { ErrorBox(message = state.message, onRetry = onRetry) }
-            is FeedUiState.Content -> {
-                if (state.items.isEmpty()) {
-                    item {
-                        Box(modifier = Modifier.fillMaxWidth().padding(32.dp)) {
-                            Text(
-                                text = "Nothing to show yet.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = YtTextPrimary
-                            )
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(YtBackground)
+        ) {
+            item { CategoryChips(onCategoryClick) }
+            when (state) {
+                is FeedUiState.Loading -> item { LoadingBox() }
+                is FeedUiState.Error -> item { ErrorBox(message = state.message, onRetry = onRetry) }
+                is FeedUiState.Content -> {
+                    if (state.items.isEmpty()) {
+                        item {
+                            Box(modifier = Modifier.fillMaxWidth().padding(32.dp)) {
+                                Text(
+                                    text = "Nothing to show yet.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = YtTextPrimary
+                                )
+                            }
                         }
                     }
-                }
-                items(state.items, key = { it.url }) { card ->
-                    VideoCardItem(card = card, onClick = { onVideoClick(card.url) })
-                }
-                if (state.hasMore) {
-                    item {
-                        LaunchedEffect(state.items.size) { onLoadMore() }
-                        LoadingBox()
+                    items(state.items, key = { it.url }) { card ->
+                        VideoCardItem(card = card, onClick = { onVideoClick(card.url) })
+                    }
+                    if (state.hasMore) {
+                        item {
+                            LaunchedEffect(state.items.size) { onLoadMore() }
+                            LoadingBox()
+                        }
                     }
                 }
             }

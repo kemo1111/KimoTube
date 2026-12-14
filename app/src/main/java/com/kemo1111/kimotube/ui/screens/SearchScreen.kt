@@ -7,8 +7,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -19,20 +23,38 @@ import com.kemo1111.kimotube.ui.components.ErrorBox
 import com.kemo1111.kimotube.ui.components.LoadingBox
 import com.kemo1111.kimotube.ui.components.VideoRowItem
 import com.kemo1111.kimotube.ui.theme.YtBackground
+import com.kemo1111.kimotube.ui.theme.YtRed
+import com.kemo1111.kimotube.ui.theme.YtSurfaceElevated
 import com.kemo1111.kimotube.ui.theme.YtTextSecondary
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     state: FeedUiState,
     hasQuery: Boolean,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
     onVideoClick: (String) -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
 ) {
-    Box(
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = { if (hasQuery) onRefresh() },
+        state = pullState,
         modifier = Modifier
             .fillMaxSize()
-            .background(YtBackground)
+            .background(YtBackground),
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = refreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = YtSurfaceElevated,
+                color = YtRed
+            )
+        }
     ) {
         when {
             !hasQuery -> Hint("Search for anything on YouTube.")

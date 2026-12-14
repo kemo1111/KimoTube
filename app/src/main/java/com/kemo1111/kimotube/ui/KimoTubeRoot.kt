@@ -3,11 +3,13 @@ package com.kemo1111.kimotube.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -24,7 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.media3.common.Player
 import com.kemo1111.kimotube.ui.components.KimoTubeBottomBar
+import com.kemo1111.kimotube.ui.components.MiniPlayerBar
+import com.kemo1111.kimotube.ui.components.rememberPlaybackController
 import com.kemo1111.kimotube.ui.components.KimoTubeTopBar
 import com.kemo1111.kimotube.ui.screens.HomeScreen
 import com.kemo1111.kimotube.ui.screens.ChannelScreen
@@ -37,6 +42,7 @@ import com.kemo1111.kimotube.ui.screens.WatchScreen
 import com.kemo1111.kimotube.ui.enterPlayerPip
 import com.kemo1111.kimotube.ui.findActivity
 import com.kemo1111.kimotube.ui.theme.YtBackground
+import kotlinx.coroutines.delay
 
 @Composable
 fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
@@ -54,6 +60,20 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
     val history by viewModel.history.collectAsState()
     val playlists by viewModel.playlists.collectAsState()
     val downloads by viewModel.downloads.collectAsState()
+    val miniContent by viewModel.miniPlayer.collectAsState()
+    val homeRefreshing by viewModel.homeRefreshing.collectAsState()
+    val searchRefreshing by viewModel.searchRefreshing.collectAsState()
+    val subscriptionsRefreshing by viewModel.subscriptionsRefreshing.collectAsState()
+    val channelRefreshing by viewModel.channelRefreshing.collectAsState()
+
+    val controller = rememberPlaybackController()
+    var miniPlaying by remember { mutableStateOf(false) }
+    LaunchedEffect(controller, miniContent) {
+        while (miniContent != null) {
+            miniPlaying = controller?.isPlaying == true
+            delay(500)
+        }
+    }
 
     var tab by remember { mutableStateOf(AppTab.Home) }
     var channelUrl by remember { mutableStateOf<String?>(null) }
@@ -66,7 +86,15 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
     val watching = watchState !is WatchUiState.Idle
     val inChannel = channelUrl != null
 
-    BackHandler(enabled = watching) { viewModel.closeVideo() }
+    // Leaving the watch screen keeps the sound going in the mini player.
+    fun leaveWatchScreen() {
+        val playing = controller?.let {
+            it.mediaItemCount > 0 && it.playbackState != Player.STATE_IDLE
+        } == true
+        if (playing) viewModel.minimizeVideo() else viewModel.closeVideo()
+    }
+
+    BackHandler(enabled = watching) { leaveWatchScreen() }
     BackHandler(enabled = !watching && settingsOpen) { settingsOpen = false }
     BackHandler(enabled = !watching && inChannel) {
         channelUrl = null
@@ -135,7 +163,7 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
             state = watchState,
             subscribed = content?.details?.channelUrl?.let { subscribedUrls.contains(it) } ?: false,
             comments = commentsState,
-            onBack = { viewModel.closeVideo() },
+            onBack = { leaveWatchScreen() },
             onVideoClick = { viewModel.openVideo(it) },
             onRetry = { viewModel.retryVideo() },
             onSelectQuality = { viewModel.selectQuality(it) },
@@ -151,7 +179,7 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
             onOpenChannel = {
                 val url = content?.details?.channelUrl
                 if (!url.isNullOrBlank()) {
-                    viewModel.closeVideo()
+                    leaveWatchScreen()
                     channelUrl = url
                     viewModel.openChannel(url)
                 }
@@ -168,6 +196,7 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
             onCreatePlaylist = { name ->
                 content?.details?.let { details -> viewModel.createPlaylistWith(name, details) }
             },
+            controller = controller,
             onEnterPip = { activity?.enterPlayerPip() },
             onShare = {
                 val details = content?.details
@@ -189,19 +218,44 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
 
     if (inChannel) {
         val current = channelUrl
-        ChannelScreen(
-            state = channelState,
-            subscribed = (channelState as? ChannelUiState.Content)
-                ?.header?.url?.let { subscribedUrls.contains(it) } ?: false,
-            onBack = {
-                channelUrl = null
-                viewModel.closeChannel()
-            },
-            onSubscribe = { header -> viewModel.toggleSubscription(header) },
-            onVideoClick = { viewModel.openVideo(it) },
-            onRetry = { current?.let { viewModel.openChannel(it) } },
-            onLoadMore = { viewModel.loadMoreChannel() }
-        )
+        Column(modifier = Modifier.fillMaxSize().background(YtBackground)) {
+            Box(modifier = Modifier.weight(1f)) {
+                ChannelScreen(
+                    state = channelState,
+                    subscribed = (channelState as? ChannelUiState.Content)
+                        ?.header?.url?.let { subscribedUrls.contains(it) } ?: false,
+                    refreshing = channelRefreshing,
+                    onRefresh = { viewModel.refreshChannel() },
+                    onBack = {
+                        channelUrl = null
+                        viewModel.closeChannel()
+                    },
+                    onSubscribe = { header -> viewModel.toggleSubscription(header) },
+                    onVideoClick = { viewModel.openVideo(it) },
+                    onRetry = { current?.let { viewModel.openChannel(it) } },
+                    onLoadMore = { viewModel.loadMoreChannel() }
+                )
+            }
+            miniContent?.let { content ->
+                MiniPlayerBar(
+                    title = content.details.title,
+                    channelName = content.details.channelName,
+                    thumbnailUrl = content.details.channelAvatarUrl,
+                    playing = miniPlaying,
+                    onExpand = { viewModel.restoreMiniPlayer() },
+                    onTogglePlay = {
+                        controller?.let { player -> player.playWhenReady = !player.isPlaying }
+                        miniPlaying = controller?.isPlaying == true
+                    },
+                    onClose = {
+                        controller?.stop()
+                        controller?.clearMediaItems()
+                        viewModel.closeMiniPlayer()
+                    },
+                    modifier = Modifier.navigationBarsPadding()
+                )
+            }
+        }
         return
     }
 
@@ -225,7 +279,27 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
             }
         },
         bottomBar = {
-            KimoTubeBottomBar(selected = tab, onSelect = { tab = it })
+            Column {
+                miniContent?.let { content ->
+                    MiniPlayerBar(
+                        title = content.details.title,
+                        channelName = content.details.channelName,
+                        thumbnailUrl = content.details.channelAvatarUrl,
+                        playing = miniPlaying,
+                        onExpand = { viewModel.restoreMiniPlayer() },
+                        onTogglePlay = {
+                            controller?.let { player -> player.playWhenReady = !player.isPlaying }
+                            miniPlaying = controller?.isPlaying == true
+                        },
+                        onClose = {
+                            controller?.stop()
+                            controller?.clearMediaItems()
+                            viewModel.closeMiniPlayer()
+                        }
+                    )
+                }
+                KimoTubeBottomBar(selected = tab, onSelect = { tab = it })
+            }
         }
     ) { innerPadding ->
         Column(
@@ -238,6 +312,8 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
                 SearchScreen(
                     state = searchState,
                     hasQuery = query.isNotBlank(),
+                    refreshing = searchRefreshing,
+                    onRefresh = { viewModel.refreshSearch() },
                     onVideoClick = { viewModel.openVideo(it) },
                     onRetry = { viewModel.search(query) },
                     onLoadMore = { viewModel.loadMore() }
@@ -246,6 +322,8 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
                 when (tab) {
                     AppTab.Home -> HomeScreen(
                         state = homeState,
+                        refreshing = homeRefreshing,
+                        onRefresh = { viewModel.refreshHome() },
                         onVideoClick = { viewModel.openVideo(it) },
                         onRetry = { viewModel.loadHome() },
                         onLoadMore = { viewModel.loadMore() },
@@ -280,6 +358,8 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
                     AppTab.Subscriptions -> SubscriptionsScreen(
                         state = subscriptionsFeed,
                         subscriptionCount = subscribedUrls.size,
+                        refreshing = subscriptionsRefreshing,
+                        onRefresh = { viewModel.refreshSubscriptionsFeed() },
                         onVideoClick = { viewModel.openVideo(it) },
                         onRetry = { viewModel.loadSubscriptionsFeed() }
                     )

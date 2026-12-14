@@ -20,11 +20,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
@@ -48,16 +52,37 @@ import com.kemo1111.kimotube.ui.theme.YtSurfaceElevated
 import com.kemo1111.kimotube.ui.theme.YtTextPrimary
 import com.kemo1111.kimotube.ui.theme.YtTextSecondary
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChannelScreen(
     state: ChannelUiState,
     subscribed: Boolean,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
     onBack: () -> Unit,
     onSubscribe: (ChannelHeader) -> Unit,
     onVideoClick: (String) -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
 ) {
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = onRefresh,
+        state = pullState,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(YtBackground),
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = refreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = YtSurfaceElevated,
+                color = YtRed
+            )
+        }
+    ) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -110,6 +135,7 @@ fun ChannelScreen(
             }
             ChannelUiState.Idle -> Unit
         }
+    }
     }
 }
 

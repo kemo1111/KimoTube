@@ -52,6 +52,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.media3.session.MediaController
 import com.kemo1111.kimotube.R
 import com.kemo1111.kimotube.data.Comment
 import com.kemo1111.kimotube.data.Playlist
@@ -94,6 +95,7 @@ fun WatchScreen(
     onCreatePlaylist: (String) -> Unit,
     onEnterPip: () -> Unit,
     onShare: () -> Unit,
+    controller: MediaController?,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -121,6 +123,8 @@ fun WatchScreen(
                 option = option,
                 title = content.details.title,
                 startPositionMs = 0L,
+                controller = controller,
+                subtitles = content.details.subtitles,
                 zoomable = true,
                 fillScreen = true,
                 fullscreen = true,
@@ -203,6 +207,8 @@ fun WatchScreen(
                             option = option,
                             title = state.details.title,
                             startPositionMs = 0L,
+                            controller = controller,
+                            subtitles = state.details.subtitles,
                             zoomable = true,
                             fullscreen = false,
                             onToggleFullscreen = { fullscreen = true },

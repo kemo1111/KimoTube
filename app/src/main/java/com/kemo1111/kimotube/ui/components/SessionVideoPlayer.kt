@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,7 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -58,13 +61,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.kemo1111.kimotube.R
 import com.kemo1111.kimotube.data.PlaybackOption
+import com.kemo1111.kimotube.data.SubtitleTrack
 import com.kemo1111.kimotube.playback.PlaybackService
 import com.kemo1111.kimotube.ui.findActivity
 import com.kemo1111.kimotube.ui.theme.YtRed
@@ -76,6 +85,28 @@ import kotlin.math.roundToInt
 
 private const val SEEK_STEP_MS = 10_000L
 private const val CONTROLS_TIMEOUT_MS = 3_500L
+
+/** How the picture is fitted into the player box, the way a desktop player offers it. */
+enum class PlayerAspect(val label: String, val resizeMode: Int, val ratio: Float) {
+    FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT, 0f),
+    FILL("Fill", AspectRatioFrameLayout.RESIZE_MODE_FILL, 0f),
+    ZOOM("Zoom", AspectRatioFrameLayout.RESIZE_MODE_ZOOM, 0f),
+    RATIO_16_9("16:9", AspectRatioFrameLayout.RESIZE_MODE_FILL, 16f / 9f),
+    RATIO_4_3("4:3", AspectRatioFrameLayout.RESIZE_MODE_FILL, 4f / 3f),
+}
+
+/** One selectable audio track, taken from the player's own track list. */
+data class AudioTrackChoice(
+    val id: String,
+    val label: String,
+    val selected: Boolean,
+    val group: TrackGroup,
+    val trackIndex: Int,
+)
+
+val PLAYBACK_SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+
+private enum class PlayerSheet { SUBTITLES, AUDIO, SPEED, ASPECT }
 
 /** Connects to the playback service; playback survives this composable leaving the screen. */
 @Composable
@@ -99,11 +130,20 @@ fun rememberPlaybackController(): MediaController? {
     return controller
 }
 
+/**
+ * The player used on the watch screen and in fullscreen.
+ *
+ * Gestures follow YouTube: double tap a side to seek, double tap the middle to play or pause,
+ * drag up or down on a side for brightness or volume. Controls are ours rather than Media3's,
+ * which is what lets captions, audio tracks, speed and aspect ratio sit in one row.
+ */
 @Composable
 fun SessionVideoPlayer(
     option: PlaybackOption,
     title: String,
     startPositionMs: Long,
+    controller: MediaController?,
+    subtitles: List<SubtitleTrack> = emptyList(),
     modifier: Modifier = Modifier,
     zoomable: Boolean = false,
     fillScreen: Boolean = false,
@@ -112,7 +152,6 @@ fun SessionVideoPlayer(
     onEnterPip: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val controller = rememberPlaybackController()
     val activity = remember(context) { context.findActivity() }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -133,16 +172,42 @@ fun SessionVideoPlayer(
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
 
-    LaunchedEffect(controller, option.id) {
-        val current = controller ?: return@LaunchedEffect
+    var locked by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
+    var speed by remember { mutableFloatStateOf(1f) }
+    var aspect by remember { mutableStateOf(PlayerAspect.FIT) }
+    var audioChoices by remember { mutableStateOf<List<AudioTrackChoice>>(emptyList()) }
+    var selectedSubtitleId by remember { mutableStateOf<String?>(null) }
+    var subtitleNotice by remember { mutableStateOf<String?>(null) }
+    var subtitleCheckToken by remember { mutableIntStateOf(0) }
+
+    val sourceKey = PlaybackService.sourceKey(option.kind.name, option.videoUrl, option.audioUrl)
+
+    LaunchedEffect(controller, option.id, subtitles) {
+        val player = controller ?: return@LaunchedEffect
+        // Coming back from the mini player reconnects to a stream that is already playing.
+        if (player.currentMediaItem?.mediaId == sourceKey) return@LaunchedEffect
+        val subtitleBundles = ArrayList<Bundle>()
+        subtitles.forEach { track ->
+            subtitleBundles.add(
+                Bundle().apply {
+                    putString(PlaybackService.ARG_SUB_ID, track.id)
+                    putString(PlaybackService.ARG_SUB_URL, track.url)
+                    putString(PlaybackService.ARG_SUB_MIME, track.mimeType)
+                    putString(PlaybackService.ARG_SUB_LANGUAGE, track.languageTag)
+                    putString(PlaybackService.ARG_SUB_LABEL, track.label)
+                }
+            )
+        }
         val args = Bundle().apply {
             putString(PlaybackService.ARG_KIND, option.kind.name)
             putString(PlaybackService.ARG_VIDEO_URL, option.videoUrl.orEmpty())
             putString(PlaybackService.ARG_AUDIO_URL, option.audioUrl.orEmpty())
             putString(PlaybackService.ARG_TITLE, title)
             putLong(PlaybackService.ARG_POSITION_MS, startPositionMs)
+            putParcelableArrayList(PlaybackService.ARG_SUBTITLES, subtitleBundles)
         }
-        current.sendCustomCommand(
+        player.sendCustomCommand(
             SessionCommand(PlaybackService.COMMAND_SET_SOURCE, Bundle.EMPTY),
             args
         )
@@ -154,13 +219,34 @@ fun SessionVideoPlayer(
                 playing = player.isPlaying
                 durationMs = player.duration.coerceAtLeast(0L)
                 if (!scrubbing) positionMs = player.currentPosition.coerceAtLeast(0L)
+                val tracks = player.currentTracks
+                val audio = tracks.groups
+                    .filter { it.type == C.TRACK_TYPE_AUDIO }
+                    .mapIndexed { index, group ->
+                        val format = if (group.length > 0) group.getTrackFormat(group.length - 1) else null
+                        val label = format?.label?.takeIf { it.isNotBlank() }
+                            ?: format?.language?.takeIf { it.isNotBlank() }
+                                ?.let { Locale.forLanguageTag(it).displayLanguage.ifBlank { it } }
+                            ?: if (index == 0) "Original audio" else "Audio track " + (index + 1)
+                        AudioTrackChoice(
+                            id = "audio:" + index,
+                            label = label,
+                            selected = group.isSelected,
+                            group = group.mediaTrackGroup,
+                            trackIndex = bestTrackIndex(group),
+                        )
+                    }
+                // TrackGroup instances are not comparable by value, so compare what the user
+                // actually sees before replacing the list.
+                val signature = audio.map { it.id to it.selected }
+                if (signature != audioChoices.map { it.id to it.selected }) audioChoices = audio
             }
             delay(400)
         }
     }
 
-    LaunchedEffect(controlsVisible, interactionTick) {
-        if (controlsVisible) {
+    LaunchedEffect(controlsVisible, interactionTick, sheet, locked) {
+        if (controlsVisible && sheet == null && !locked) {
             delay(CONTROLS_TIMEOUT_MS)
             controlsVisible = false
         }
@@ -177,6 +263,19 @@ fun SessionVideoPlayer(
         if (seekRipple != null) {
             delay(650)
             seekRipple = null
+        }
+    }
+
+    LaunchedEffect(subtitleCheckToken) {
+        if (subtitleCheckToken == 0) return@LaunchedEffect
+        delay(2_500)
+        val player = controller ?: return@LaunchedEffect
+        if (selectedSubtitleId == null) return@LaunchedEffect
+        val active = player.currentTracks.groups.any {
+            it.type == C.TRACK_TYPE_TEXT && it.isSelected
+        }
+        if (!active) {
+            subtitleNotice = "That caption track did not load. The video may not offer it any more."
         }
     }
 
@@ -222,8 +321,56 @@ fun SessionVideoPlayer(
         gestureLabel = "Brightness " + (next * 100).roundToInt() + "%"
     }
 
+    fun selectSubtitle(id: String?) {
+        val player = controller ?: return
+        val builder = player.trackSelectionParameters.buildUpon()
+        if (id == null) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            player.trackSelectionParameters = builder.build()
+            selectedSubtitleId = null
+            subtitleNotice = null
+            return
+        }
+        val group = player.currentTracks.groups.firstOrNull { candidate ->
+            candidate.type == C.TRACK_TYPE_TEXT &&
+                candidate.length > 0 &&
+                candidate.getTrackFormat(0).id == id
+        }
+        if (group == null) {
+            selectedSubtitleId = id
+            subtitleNotice = "That caption track did not load. Try another one."
+            return
+        }
+        builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
+        player.trackSelectionParameters = builder.build()
+        selectedSubtitleId = id
+        subtitleNotice = null
+        subtitleCheckToken++
+    }
+
+    fun selectAudio(choice: AudioTrackChoice) {
+        val player = controller ?: return
+        val applied = runCatching {
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setOverrideForType(TrackSelectionOverride(choice.group, choice.trackIndex))
+                .build()
+        }.isSuccess
+        if (!applied) {
+            subtitleNotice = null
+            gestureLabel = "Could not switch audio track"
+        }
+    }
+
+    fun changeSpeed(value: Float) {
+        controller?.setPlaybackSpeed(value)
+        speed = value
+    }
+
     val zoomModifier = if (zoomable) {
-        Modifier.pointerInput(Unit) {
+        Modifier.pointerInput(locked) {
+            if (locked) return@pointerInput
             detectTransformGestures { _, pan, zoom, _ ->
                 scale = (scale * zoom).coerceIn(1f, 3f)
                 offset = if (scale > 1f) offset + pan else Offset.Zero
@@ -237,7 +384,8 @@ fun SessionVideoPlayer(
         modifier = modifier
             .clipToBounds()
             .background(Color.Black)
-            .pointerInput(Unit) {
+            .pointerInput(locked) {
+                if (locked) return@pointerInput
                 detectTapGestures(
                     onTap = { nudgeControls() },
                     onDoubleTap = { tap ->
@@ -256,7 +404,8 @@ fun SessionVideoPlayer(
                     }
                 )
             }
-            .pointerInput(Unit) {
+            .pointerInput(locked) {
+                if (locked) return@pointerInput
                 var startX = 0f
                 var dragTotal = 0f
                 detectVerticalDragGestures(
@@ -287,28 +436,48 @@ fun SessionVideoPlayer(
                 )
             }
         } else {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
-                        keepScreenOn = true
-                        resizeMode = if (fillScreen) {
-                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        } else {
-                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            useController = false
+                            keepScreenOn = true
+                            setShowSubtitleButton(false)
+                            resizeMode = aspect.resizeMode
+                            // Captions the way a video app shows them: white text on a soft
+                            // black band, so they stay readable over any picture.
+                            subtitleView?.setStyle(
+                                CaptionStyleCompat(
+                                    android.graphics.Color.WHITE,
+                                    android.graphics.Color.argb(0xB3, 0, 0, 0),
+                                    android.graphics.Color.TRANSPARENT,
+                                    CaptionStyleCompat.EDGE_TYPE_NONE,
+                                    android.graphics.Color.WHITE,
+                                    null
+                                )
+                            )
+                            subtitleView?.setFixedTextSize(
+                                android.util.TypedValue.COMPLEX_UNIT_SP,
+                                15f
+                            )
                         }
-                    }
-                },
-                update = { view -> view.player = controller },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
+                    },
+                    update = { view ->
+                        view.player = controller
+                        view.resizeMode = aspect.resizeMode
+                    },
+                    modifier = (if (aspect.ratio > 0f) {
+                        Modifier.aspectRatio(aspect.ratio)
+                    } else {
+                        Modifier.fillMaxSize()
+                    }).graphicsLayer {
                         scaleX = scale
                         scaleY = scale
                         translationX = offset.x
                         translationY = offset.y
                     }
-            )
+                )
+            }
         }
 
         if (option.isAudioOnly) {
@@ -427,9 +596,38 @@ fun SessionVideoPlayer(
             }
         }
 
+        // unlock affordance stays on screen while the controls are locked away
+        if (locked) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(10.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x66000000))
+                        .clickable {
+                            locked = false
+                            nudgeControls()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = "Unlock the controls",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+            }
+        }
+
         // controls overlay
         AnimatedVisibility(
-            visible = controlsVisible,
+            visible = controlsVisible && !locked,
             enter = fadeIn(tween(180)),
             exit = fadeOut(tween(400)),
             modifier = Modifier.fillMaxSize()
@@ -463,49 +661,69 @@ fun SessionVideoPlayer(
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { onEnterPip() },
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(Color(0x99000000), CircleShape)
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_pip),
-                            contentDescription = "Picture in picture",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    IconButton(
-                        onClick = { onToggleFullscreen() },
-                        modifier = Modifier
-                            .size(34.dp)
-                            .background(Color(0x99000000), CircleShape)
-                    ) {
-                        Icon(
-                            painter = painterResource(
-                                if (fullscreen) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen
-                            ),
-                            contentDescription = if (fullscreen) "Exit fullscreen" else "Fullscreen",
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        PlayerIconButton(
+                            onClick = {
+                                locked = true
+                                controlsVisible = false
+                            },
+                            description = "Lock the controls",
+                            iconRes = R.drawable.ic_lock
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            PlayerIconButton(
+                                onClick = { sheet = PlayerSheet.SUBTITLES },
+                                description = "Captions",
+                                iconRes = R.drawable.ic_subtitles,
+                                highlighted = selectedSubtitleId != null
+                            )
+                            PlayerIconButton(
+                                onClick = { sheet = PlayerSheet.AUDIO },
+                                description = "Audio track",
+                                iconRes = R.drawable.ic_audiotrack
+                            )
+                            PlayerChip(
+                                label = speedLabel(speed),
+                                description = "Playback speed",
+                                onClick = { sheet = PlayerSheet.SPEED },
+                                highlighted = speed != 1f
+                            )
+                            PlayerChip(
+                                label = aspect.label,
+                                description = "Screen size",
+                                onClick = { sheet = PlayerSheet.ASPECT },
+                                highlighted = aspect != PlayerAspect.FIT
+                            )
+                            PlayerIconButton(
+                                onClick = { onEnterPip() },
+                                description = "Picture in picture",
+                                iconRes = R.drawable.ic_pip
+                            )
+                            PlayerIconButton(
+                                onClick = { onToggleFullscreen() },
+                                description = if (fullscreen) "Exit fullscreen" else "Fullscreen",
+                                iconRes = if (fullscreen) {
+                                    R.drawable.ic_fullscreen_exit
+                                } else {
+                                    R.drawable.ic_fullscreen
+                                }
+                            )
+                        }
+                    }
+
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = formatTime(if (scrubbing) (scrubFraction * durationMs).toLong() else positionMs),
@@ -556,9 +774,139 @@ fun SessionVideoPlayer(
             }
         }
     }
+
+    when (sheet) {
+        PlayerSheet.SUBTITLES -> PlayerOptionSheet(
+            title = "Captions",
+            note = subtitleNotice
+                ?: if (subtitles.isEmpty()) "This video has no captions." else null,
+            items = listOf(SheetItem(id = SUBTITLE_OFF, label = "Off")) +
+                subtitles.map { SheetItem(id = it.id, label = it.label) },
+            selectedId = selectedSubtitleId ?: SUBTITLE_OFF,
+            onSelect = { id ->
+                selectSubtitle(if (id == SUBTITLE_OFF) null else id)
+                sheet = null
+            },
+            onDismiss = { sheet = null }
+        )
+        PlayerSheet.AUDIO -> PlayerOptionSheet(
+            title = "Audio track",
+            note = if (audioChoices.size <= 1) {
+                if (audioChoices.isEmpty()) {
+                    "Audio tracks appear once playback starts."
+                } else {
+                    "This video has only one audio track."
+                }
+            } else {
+                null
+            },
+            items = audioChoices.map { SheetItem(id = it.id, label = it.label) },
+            selectedId = audioChoices.firstOrNull { it.selected }?.id,
+            onSelect = { id ->
+                audioChoices.firstOrNull { it.id == id }?.let { selectAudio(it) }
+                sheet = null
+            },
+            onDismiss = { sheet = null }
+        )
+        PlayerSheet.SPEED -> PlayerOptionSheet(
+            title = "Playback speed",
+            items = PLAYBACK_SPEEDS.map { SheetItem(id = it.toString(), label = speedLabel(it)) },
+            selectedId = speed.toString(),
+            onSelect = { id ->
+                id.toFloatOrNull()?.let { changeSpeed(it) }
+                sheet = null
+            },
+            onDismiss = { sheet = null }
+        )
+        PlayerSheet.ASPECT -> PlayerOptionSheet(
+            title = "Screen size",
+            note = "Fill and the fixed ratios stretch the picture; zoom crops it.",
+            items = PlayerAspect.entries.map { SheetItem(id = it.name, label = it.label) },
+            selectedId = aspect.name,
+            onSelect = { id ->
+                PlayerAspect.entries.firstOrNull { it.name == id }?.let { aspect = it }
+                sheet = null
+            },
+            onDismiss = { sheet = null }
+        )
+        null -> Unit
+    }
 }
 
+private const val SUBTITLE_OFF = "off"
+
 private data class SeekRipple(val xFraction: Float, val seconds: Int)
+
+private fun bestTrackIndex(group: Tracks.Group): Int {
+    var best = 0
+    var bestBitrate = -1
+    for (index in 0 until group.length) {
+        val bitrate = group.getTrackFormat(index).bitrate
+        if (bitrate > bestBitrate) {
+            bestBitrate = bitrate
+            best = index
+        }
+    }
+    return best
+}
+
+fun speedLabel(value: Float): String {
+    val rounded = (value * 100).roundToInt() / 100f
+    return if (rounded == rounded.toInt().toFloat()) {
+        rounded.toInt().toString() + "x"
+    } else {
+        rounded.toString() + "x"
+    }
+}
+
+@Composable
+private fun PlayerIconButton(
+    onClick: () -> Unit,
+    description: String,
+    iconRes: Int,
+    highlighted: Boolean = false,
+) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(if (highlighted) YtRed else Color(0x66000000))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = description,
+            tint = Color.White,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun PlayerChip(
+    label: String,
+    description: String,
+    onClick: () -> Unit,
+    highlighted: Boolean = false,
+) {
+    Box(
+        modifier = Modifier
+            .height(30.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .background(if (highlighted) YtRed else Color(0x66000000))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 1.dp)
+        )
+    }
+}
 
 private fun formatTime(ms: Long): String {
     if (ms <= 0L) return "0:00"
