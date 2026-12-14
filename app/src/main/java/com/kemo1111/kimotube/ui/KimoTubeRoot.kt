@@ -19,9 +19,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kemo1111.kimotube.ui.components.KimoTubeBottomBar
 import com.kemo1111.kimotube.ui.components.KimoTubeTopBar
 import com.kemo1111.kimotube.ui.screens.HomeScreen
-import com.kemo1111.kimotube.ui.screens.PlaceholderScreen
+import com.kemo1111.kimotube.ui.screens.ChannelScreen
 import com.kemo1111.kimotube.ui.screens.SearchScreen
 import com.kemo1111.kimotube.ui.screens.ShortsScreen
+import com.kemo1111.kimotube.ui.screens.SubscriptionsScreen
 import com.kemo1111.kimotube.ui.screens.WatchScreen
 import com.kemo1111.kimotube.ui.theme.YtBackground
 
@@ -34,30 +35,84 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
     val shortsDetails by viewModel.shortDetails.collectAsState()
     val shortsLoading by viewModel.shortsLoading.collectAsState()
     val shortsError by viewModel.shortsError.collectAsState()
+    val channelState by viewModel.channel.collectAsState()
+    val commentsState by viewModel.comments.collectAsState()
+    val subscriptionsFeed by viewModel.subscriptionsFeed.collectAsState()
+    val subscribedUrls by viewModel.subscribedUrls.collectAsState()
 
     var tab by remember { mutableStateOf(AppTab.Home) }
+    var channelUrl by remember { mutableStateOf<String?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
 
     val watching = watchState !is WatchUiState.Idle
+    val inChannel = channelUrl != null
 
     BackHandler(enabled = watching) { viewModel.closeVideo() }
+    BackHandler(enabled = !watching && inChannel) {
+        channelUrl = null
+        viewModel.closeChannel()
+    }
     BackHandler(enabled = !watching && searchOpen) {
         searchOpen = false
         query = ""
     }
 
     LaunchedEffect(tab) {
-        if (tab == AppTab.Shorts && shortsItems.isEmpty()) viewModel.loadShorts()
+        when (tab) {
+            AppTab.Shorts -> if (shortsItems.isEmpty()) viewModel.loadShorts()
+            AppTab.Subscriptions -> viewModel.loadSubscriptionsFeed()
+            else -> Unit
+        }
     }
 
     if (watching) {
+        val content = watchState as? WatchUiState.Content
         WatchScreen(
             state = watchState,
+            subscribed = content?.details?.channelUrl?.let { subscribedUrls.contains(it) } ?: false,
+            comments = commentsState,
             onBack = { viewModel.closeVideo() },
             onVideoClick = { viewModel.openVideo(it) },
             onRetry = { viewModel.retryVideo() },
-            onSelectQuality = { viewModel.selectQuality(it) }
+            onSelectQuality = { viewModel.selectQuality(it) },
+            onSubscribe = {
+                content?.details?.let { details ->
+                    viewModel.toggleSubscriptionFromVideo(
+                        url = details.channelUrl,
+                        name = details.channelName,
+                        avatarUrl = details.channelAvatarUrl
+                    )
+                }
+            },
+            onOpenChannel = {
+                val url = content?.details?.channelUrl
+                if (!url.isNullOrBlank()) {
+                    viewModel.closeVideo()
+                    channelUrl = url
+                    viewModel.openChannel(url)
+                }
+            },
+            onLoadComments = { url -> viewModel.loadComments(url) },
+            onLoadMoreComments = { viewModel.loadMoreComments() }
+        )
+        return
+    }
+
+    if (inChannel) {
+        val current = channelUrl
+        ChannelScreen(
+            state = channelState,
+            subscribed = (channelState as? ChannelUiState.Content)
+                ?.header?.url?.let { subscribedUrls.contains(it) } ?: false,
+            onBack = {
+                channelUrl = null
+                viewModel.closeChannel()
+            },
+            onSubscribe = { header -> viewModel.toggleSubscription(header) },
+            onVideoClick = { viewModel.openVideo(it) },
+            onRetry = { current?.let { viewModel.openChannel(it) } },
+            onLoadMore = { viewModel.loadMoreChannel() }
         )
         return
     }
@@ -123,9 +178,11 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
                         onNeedDetails = { viewModel.openShort(it) },
                         onRetry = { viewModel.loadShorts() }
                     )
-                    AppTab.Subscriptions -> PlaceholderScreen(
-                        title = "Subscriptions",
-                        message = "Signing in to follow channels is not wired up yet. For now the home feed, search and shorts are yours."
+                    AppTab.Subscriptions -> SubscriptionsScreen(
+                        state = subscriptionsFeed,
+                        subscriptionCount = subscribedUrls.size,
+                        onVideoClick = { viewModel.openVideo(it) },
+                        onRetry = { viewModel.loadSubscriptionsFeed() }
                     )
                 }
             }

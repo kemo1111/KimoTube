@@ -3,6 +3,7 @@ package com.kemo1111.kimotube
 import android.app.Application
 import com.kemo1111.kimotube.data.NewPipeDownloader
 import com.kemo1111.kimotube.data.Settings
+import com.kemo1111.kimotube.data.Subscriptions
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
@@ -12,6 +13,7 @@ class KimoTubeApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Settings.init(this)
+        Subscriptions.init(this)
         val locale = Locale.getDefault()
         val language = locale.language.ifBlank { "en" }
         val country = locale.country.ifBlank { "US" }

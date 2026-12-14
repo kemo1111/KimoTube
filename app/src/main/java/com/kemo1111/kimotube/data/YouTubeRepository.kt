@@ -6,6 +6,8 @@ import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.ListExtractor
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.comments.CommentsInfoItem
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
@@ -24,6 +26,12 @@ class YouTubeRepository {
 
     private var listExtractor: ListExtractor<InfoItem>? = null
     private var nextPage: Page? = null
+
+    private var channelList: ListExtractor<InfoItem>? = null
+    private var channelNext: Page? = null
+
+    private var commentsList: ListExtractor<CommentsInfoItem>? = null
+    private var commentsNext: Page? = null
 
     fun loadHome(): Feed {
         kioskFeed()?.let { return it }
@@ -151,6 +159,110 @@ class YouTubeRepository {
         return VideoPage(details = info.toDetails(url), related = related)
     }
 
+
+    fun channel(url: String): ChannelPage {
+        val extractor = service.getChannelExtractor(url)
+        val info = ChannelInfo.getInfo(extractor)
+        val channelId = info.id.orEmpty()
+        val header = ChannelHeader(
+            id = channelId,
+            name = info.name.orEmpty(),
+            avatarUrl = info.avatars.bestUrl(),
+            bannerUrl = info.banners.bestUrl(),
+            subscriberText = if (info.subscriberCount > 0) {
+                "${formatCount(info.subscriberCount)} subscribers"
+            } else {
+                null
+            },
+            description = info.description.orEmpty(),
+            url = url,
+        )
+        val videosExtractor = service.getChannelTabExtractorFromId(channelId, "videos")
+        videosExtractor.fetchPage()
+        val page = videosExtractor.initialPage
+        channelList = videosExtractor
+        channelNext = page.nextPage
+        return ChannelPage(
+            header = header,
+            videos = page.items.mapNotNull { (it as? StreamInfoItem)?.toCard() },
+            hasMore = page.nextPage != null,
+        )
+    }
+
+    fun channelMore(): Feed? {
+        val extractor = channelList ?: return null
+        val page = channelNext ?: return null
+        val result = extractor.getPage(page)
+        channelNext = result.nextPage
+        return Feed(
+            items = result.items.mapNotNull { (it as? StreamInfoItem)?.toCard() },
+            hasMore = result.nextPage != null,
+        )
+    }
+
+    /** Latest uploads from the channels the user follows, interleaved so no channel dominates. */
+    fun subscriptionFeed(): Feed {
+        val subscriptions = Subscriptions.all()
+        if (subscriptions.isEmpty()) return Feed(emptyList(), false)
+
+        val perChannel = ArrayList<List<VideoCard>>()
+        for (subscription in subscriptions.take(MAX_SUBSCRIPTION_CHANNELS)) {
+            try {
+                val extractor = service.getChannelTabExtractorFromId(subscription.channelId, "videos")
+                extractor.fetchPage()
+                val videos = extractor.initialPage.items
+                    .mapNotNull { (it as? StreamInfoItem)?.toCard() }
+                    .take(VIDEOS_PER_CHANNEL)
+                if (videos.isNotEmpty()) perChannel.add(videos)
+            } catch (failure: Throwable) {
+                Log.w(TAG, "Subscription feed failed for a channel", failure)
+            }
+        }
+
+        val merged = LinkedHashMap<String, VideoCard>()
+        val longest = perChannel.maxOfOrNull { it.size } ?: 0
+        for (index in 0 until longest) {
+            for (videos in perChannel) {
+                videos.getOrNull(index)?.let { merged.putIfAbsent(it.url, it) }
+            }
+        }
+        return Feed(merged.values.toList(), false)
+    }
+
+    fun comments(videoUrl: String): CommentsPage {
+        val extractor = service.getCommentsExtractor(videoUrl)
+        if (extractor.isCommentsDisabled) {
+            return CommentsPage(emptyList(), false, disabled = true)
+        }
+        extractor.fetchPage()
+        val page = extractor.initialPage
+        commentsList = extractor
+        commentsNext = page.nextPage
+        return CommentsPage(
+            comments = page.items.mapNotNull { it.toComment() },
+            hasMore = page.nextPage != null,
+        )
+    }
+
+    fun commentsMore(): CommentsPage? {
+        val extractor = commentsList ?: return null
+        val page = commentsNext ?: return null
+        val result = extractor.getPage(page)
+        commentsNext = result.nextPage
+        return CommentsPage(
+            comments = result.items.mapNotNull { it.toComment() },
+            hasMore = result.nextPage != null,
+        )
+    }
+
+    private fun CommentsInfoItem.toComment(): Comment = Comment(
+        author = uploaderName.orEmpty(),
+        avatarUrl = uploaderAvatars.bestUrl(),
+        text = commentText?.content.orEmpty(),
+        likes = if (likeCount > 0) formatCount(likeCount.toLong()) else null,
+        age = textualUploadDate.orEmpty(),
+    )
+
     private fun StreamInfoItem.toCard(): VideoCard {
         return VideoCard(
             url = url,
@@ -266,6 +378,7 @@ class YouTubeRepository {
             url = requestedUrl,
             title = name.orEmpty(),
             channelName = uploaderName.orEmpty(),
+            channelUrl = uploaderUrl.orEmpty(),
             channelAvatarUrl = uploaderAvatars.bestUrl(),
             viewsText = formatViews(viewCount),
             ageText = textualUploadDate.orEmpty(),
@@ -299,6 +412,8 @@ class YouTubeRepository {
         )
 
         private const val MAX_SHORT_SECONDS = 90L
+        private const val MAX_SUBSCRIPTION_CHANNELS = 12
+        private const val VIDEOS_PER_CHANNEL = 6
 
         private val SHORTS_QUERIES = listOf("#shorts", "shorts")
 

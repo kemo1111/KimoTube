@@ -3,9 +3,13 @@ package com.kemo1111.kimotube.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.kemo1111.kimotube.data.ChannelHeader
+import com.kemo1111.kimotube.data.Comment
 import com.kemo1111.kimotube.data.Feed
 import com.kemo1111.kimotube.data.PlaybackOption
 import com.kemo1111.kimotube.data.Settings
+import com.kemo1111.kimotube.data.Subscription
+import com.kemo1111.kimotube.data.Subscriptions
 import com.kemo1111.kimotube.data.VideoCard
 import com.kemo1111.kimotube.data.VideoDetails
 import com.kemo1111.kimotube.data.YouTubeRepository
@@ -47,6 +51,30 @@ sealed interface WatchUiState {
     }
 }
 
+sealed interface ChannelUiState {
+    data object Idle : ChannelUiState
+    data object Loading : ChannelUiState
+    data class Error(val message: String) : ChannelUiState
+    data class Content(
+        val header: ChannelHeader,
+        val videos: List<VideoCard>,
+        val loadingMore: Boolean = false,
+        val hasMore: Boolean = false,
+    ) : ChannelUiState
+}
+
+sealed interface CommentsUiState {
+    data object Idle : CommentsUiState
+    data object Loading : CommentsUiState
+    data class Error(val message: String) : CommentsUiState
+    data class Content(
+        val comments: List<Comment>,
+        val hasMore: Boolean = false,
+        val loadingMore: Boolean = false,
+        val disabled: Boolean = false,
+    ) : CommentsUiState
+}
+
 private enum class FeedTarget { Home, Search }
 
 class MainViewModel : ViewModel() {
@@ -73,6 +101,18 @@ class MainViewModel : ViewModel() {
 
     private val _shortDetails = MutableStateFlow<Map<String, VideoDetails>>(emptyMap())
     val shortDetails: StateFlow<Map<String, VideoDetails>> = _shortDetails.asStateFlow()
+
+    private val _channel = MutableStateFlow<ChannelUiState>(ChannelUiState.Idle)
+    val channel: StateFlow<ChannelUiState> = _channel.asStateFlow()
+
+    private val _comments = MutableStateFlow<CommentsUiState>(CommentsUiState.Idle)
+    val comments: StateFlow<CommentsUiState> = _comments.asStateFlow()
+
+    private val _subscriptionsFeed = MutableStateFlow<FeedUiState>(FeedUiState.Content(emptyList()))
+    val subscriptionsFeed: StateFlow<FeedUiState> = _subscriptionsFeed.asStateFlow()
+
+    private val _subscribedUrls = MutableStateFlow(Subscriptions.all().map { it.url }.toSet())
+    val subscribedUrls: StateFlow<Set<String>> = _subscribedUrls.asStateFlow()
 
     private var activeFeed = FeedTarget.Home
     private var lastWatchUrl: String? = null
@@ -177,6 +217,126 @@ class MainViewModel : ViewModel() {
                 _shortDetails.value = _shortDetails.value + (url to page.details)
             }
         }
+    }
+
+
+    fun openChannel(url: String) {
+        if (url.isBlank()) return
+        _channel.value = ChannelUiState.Loading
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { repository.channel(url) } }
+            _channel.value = result.fold(
+                onSuccess = { page ->
+                    ChannelUiState.Content(page.header, page.videos, false, page.hasMore)
+                },
+                onFailure = { ChannelUiState.Error(it.readableMessage()) }
+            )
+        }
+    }
+
+    fun closeChannel() {
+        _channel.value = ChannelUiState.Idle
+    }
+
+    fun loadMoreChannel() {
+        val current = _channel.value
+        if (current !is ChannelUiState.Content || current.loadingMore || !current.hasMore) return
+        _channel.value = current.copy(loadingMore = true)
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) { runCatching { repository.channelMore() }.getOrNull() }
+            val latest = _channel.value
+            if (latest !is ChannelUiState.Content) return@launch
+            if (next == null) {
+                _channel.value = latest.copy(loadingMore = false, hasMore = false)
+            } else {
+                _channel.value = latest.copy(
+                    videos = latest.videos + next.items,
+                    loadingMore = false,
+                    hasMore = next.hasMore,
+                )
+            }
+        }
+    }
+
+    fun loadComments(videoUrl: String) {
+        _comments.value = CommentsUiState.Loading
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { repository.comments(videoUrl) } }
+            _comments.value = result.fold(
+                onSuccess = { page ->
+                    CommentsUiState.Content(page.comments, page.hasMore, false, page.disabled)
+                },
+                onFailure = { CommentsUiState.Error(it.readableMessage()) }
+            )
+        }
+    }
+
+    fun loadMoreComments() {
+        val current = _comments.value
+        if (current !is CommentsUiState.Content || current.loadingMore || !current.hasMore) return
+        _comments.value = current.copy(loadingMore = true)
+        viewModelScope.launch {
+            val next = withContext(Dispatchers.IO) { runCatching { repository.commentsMore() }.getOrNull() }
+            val latest = _comments.value
+            if (latest !is CommentsUiState.Content) return@launch
+            if (next == null) {
+                _comments.value = latest.copy(loadingMore = false, hasMore = false)
+            } else {
+                _comments.value = latest.copy(
+                    comments = latest.comments + next.comments,
+                    loadingMore = false,
+                    hasMore = next.hasMore,
+                )
+            }
+        }
+    }
+
+    fun loadSubscriptionsFeed() {
+        _subscriptionsFeed.value = FeedUiState.Loading
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { repository.subscriptionFeed() } }
+            _subscriptionsFeed.value = result.fold(
+                onSuccess = { FeedUiState.Content(it.items, false, false) },
+                onFailure = { FeedUiState.Error(it.readableMessage()) }
+            )
+        }
+    }
+
+    /** Subscribe or unsubscribe from a channel we only know by URL (from a video). */
+    fun toggleSubscriptionFromVideo(url: String, name: String, avatarUrl: String?) {
+        viewModelScope.launch {
+            val subscription = withContext(Dispatchers.IO) {
+                runCatching {
+                    val page = repository.channel(url)
+                    Subscription(
+                        channelId = page.header.id,
+                        name = page.header.name.ifBlank { name },
+                        avatarUrl = page.header.avatarUrl ?: avatarUrl,
+                        url = url,
+                    )
+                }.getOrElse {
+                    Subscription(channelId = url, name = name, avatarUrl = avatarUrl, url = url)
+                }
+            }
+            Subscriptions.toggle(subscription)
+            refreshSubscriptions()
+        }
+    }
+
+    fun toggleSubscription(header: ChannelHeader) {
+        Subscriptions.toggle(
+            Subscription(
+                channelId = header.id,
+                name = header.name,
+                avatarUrl = header.avatarUrl,
+                url = header.url,
+            )
+        )
+        refreshSubscriptions()
+    }
+
+    fun refreshSubscriptions() {
+        _subscribedUrls.value = Subscriptions.all().map { it.url }.toSet()
     }
 
     private fun initialOptionId(options: List<PlaybackOption>): String {

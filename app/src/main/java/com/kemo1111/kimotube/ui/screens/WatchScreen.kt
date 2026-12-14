@@ -37,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,7 +53,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kemo1111.kimotube.R
+import com.kemo1111.kimotube.data.Comment
 import com.kemo1111.kimotube.data.VideoDetails
+import com.kemo1111.kimotube.ui.CommentsUiState
 import com.kemo1111.kimotube.ui.WatchUiState
 import com.kemo1111.kimotube.ui.components.ChannelAvatar
 import com.kemo1111.kimotube.ui.components.ErrorBox
@@ -73,10 +76,16 @@ import com.kemo1111.kimotube.ui.theme.YtTextSecondary
 @Composable
 fun WatchScreen(
     state: WatchUiState,
+    subscribed: Boolean,
+    comments: CommentsUiState,
     onBack: () -> Unit,
     onVideoClick: (String) -> Unit,
     onRetry: () -> Unit,
     onSelectQuality: (String) -> Unit,
+    onSubscribe: () -> Unit,
+    onOpenChannel: () -> Unit,
+    onLoadComments: (String) -> Unit,
+    onLoadMoreComments: () -> Unit,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -85,6 +94,10 @@ fun WatchScreen(
 
     val content = state as? WatchUiState.Content
     val option = content?.selectedOption
+
+    LaunchedEffect(content?.details?.url) {
+        content?.details?.url?.let(onLoadComments)
+    }
 
     DisposableEffect(fullscreen) {
         activity?.setPlayerFullscreen(fullscreen)
@@ -251,7 +264,22 @@ fun WatchScreen(
 
         when (state) {
             is WatchUiState.Content -> {
-                item { VideoInfoBlock(state.details, option?.label) }
+                item {
+                    VideoInfoBlock(
+                        details = state.details,
+                        qualityLabel = option?.label,
+                        subscribed = subscribed,
+                        onSubscribe = onSubscribe,
+                        onOpenChannel = onOpenChannel
+                    )
+                }
+                item {
+                    CommentsSection(
+                        state = comments,
+                        onRetry = { onLoadComments(state.details.url) },
+                        onLoadMore = onLoadMoreComments
+                    )
+                }
                 if (state.related.isNotEmpty()) {
                     item {
                         Box(
@@ -286,7 +314,14 @@ fun WatchScreen(
 }
 
 @Composable
-private fun VideoInfoBlock(details: VideoDetails, qualityLabel: String?) {
+private fun VideoInfoBlock(
+    details: VideoDetails,
+    qualityLabel: String?,
+    subscribed: Boolean,
+    onSubscribe: () -> Unit,
+    onOpenChannel: () -> Unit,
+) {
+    var descriptionExpanded by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -309,28 +344,39 @@ private fun VideoInfoBlock(details: VideoDetails, qualityLabel: String?) {
         )
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ChannelAvatar(url = details.channelAvatarUrl, name = details.channelName, size = 36.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = details.channelName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = YtTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                details.subscribersText?.let {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onOpenChannel() }
+            ) {
+                ChannelAvatar(url = details.channelAvatarUrl, name = details.channelName, size = 36.dp)
+                Spacer(Modifier.width(12.dp))
+                Column {
                     Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = YtTextSecondary,
-                        maxLines = 1
+                        text = details.channelName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = YtTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    details.subscribersText?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = YtTextSecondary,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
-            Surface(color = YtRed, shape = RoundedCornerShape(20.dp)) {
+            Surface(
+                color = if (subscribed) YtSurfaceElevated else YtRed,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.clickable { onSubscribe() }
+            ) {
                 Text(
-                    text = "Subscribe",
+                    text = if (subscribed) "Subscribed" else "Subscribe",
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
@@ -342,14 +388,121 @@ private fun VideoInfoBlock(details: VideoDetails, qualityLabel: String?) {
         ActionRow(likesText = details.likesText, qualityLabel = qualityLabel)
         if (details.description.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
-            Surface(color = YtSurfaceElevated, shape = RoundedCornerShape(12.dp)) {
+            Surface(
+                color = YtSurfaceElevated,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.clickable { descriptionExpanded = !descriptionExpanded }
+            ) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = details.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = YtTextPrimary,
+                        maxLines = if (descriptionExpanded) Int.MAX_VALUE else 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (descriptionExpanded) "Show less" else "Show more",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = YtTextSecondary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommentsSection(
+    state: CommentsUiState,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Text(
+            text = "Comments",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = YtTextPrimary,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+        when (state) {
+            is CommentsUiState.Loading -> LoadingBox()
+            is CommentsUiState.Error -> Text(
+                text = state.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = YtTextSecondary,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+            is CommentsUiState.Content -> {
+                if (state.disabled) {
+                    Text(
+                        text = "Comments are turned off for this video.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = YtTextSecondary,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else if (state.comments.isEmpty()) {
+                    Text(
+                        text = "No comments yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = YtTextSecondary,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    state.comments.forEach { comment -> CommentRow(comment) }
+                    if (state.hasMore) {
+                        Text(
+                            text = if (state.loadingMore) "Loading more comments..." else "Load more comments",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = YtTextSecondary,
+                            modifier = Modifier
+                                .padding(vertical = 10.dp)
+                                .clickable { onLoadMore() }
+                        )
+                    }
+                }
+            }
+            CommentsUiState.Idle -> Text(
+                text = "Tap Retry if comments do not appear.",
+                style = MaterialTheme.typography.bodySmall,
+                color = YtTextSecondary,
+                modifier = Modifier
+                    .padding(vertical = 8.dp)
+                    .clickable { onRetry() }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CommentRow(comment: Comment) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        ChannelAvatar(url = comment.avatarUrl, name = comment.author, size = 30.dp)
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text(
+                text = listOf(comment.author, comment.age)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = YtTextSecondary
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = comment.text,
+                style = MaterialTheme.typography.bodySmall,
+                color = YtTextPrimary
+            )
+            comment.likes?.let {
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = details.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = YtTextPrimary,
-                    maxLines = 8,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(12.dp)
+                    text = "$it likes",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = YtTextSecondary
                 )
             }
         }
