@@ -13,17 +13,22 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kemo1111.kimotube.ui.components.KimoTubeBottomBar
 import com.kemo1111.kimotube.ui.components.KimoTubeTopBar
 import com.kemo1111.kimotube.ui.screens.HomeScreen
 import com.kemo1111.kimotube.ui.screens.ChannelScreen
+import com.kemo1111.kimotube.ui.screens.LibraryScreen
 import com.kemo1111.kimotube.ui.screens.SearchScreen
 import com.kemo1111.kimotube.ui.screens.ShortsScreen
 import com.kemo1111.kimotube.ui.screens.SubscriptionsScreen
 import com.kemo1111.kimotube.ui.screens.WatchScreen
+import com.kemo1111.kimotube.ui.enterPlayerPip
+import com.kemo1111.kimotube.ui.findActivity
 import com.kemo1111.kimotube.ui.theme.YtBackground
 
 @Composable
@@ -39,9 +44,14 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
     val commentsState by viewModel.comments.collectAsState()
     val subscriptionsFeed by viewModel.subscriptionsFeed.collectAsState()
     val subscribedUrls by viewModel.subscribedUrls.collectAsState()
+    val history by viewModel.history.collectAsState()
+    val playlists by viewModel.playlists.collectAsState()
+    val downloads by viewModel.downloads.collectAsState()
 
     var tab by remember { mutableStateOf(AppTab.Home) }
     var channelUrl by remember { mutableStateOf<String?>(null) }
+    val appContext = LocalContext.current
+    val activity = remember(appContext) { appContext.findActivity() }
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
 
@@ -62,6 +72,7 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
         when (tab) {
             AppTab.Shorts -> if (shortsItems.isEmpty()) viewModel.loadShorts()
             AppTab.Subscriptions -> viewModel.loadSubscriptionsFeed()
+            AppTab.Library -> viewModel.refreshLibrary()
             else -> Unit
         }
     }
@@ -94,7 +105,18 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
                 }
             },
             onLoadComments = { url -> viewModel.loadComments(url) },
-            onLoadMoreComments = { viewModel.loadMoreComments() }
+            onLoadMoreComments = { viewModel.loadMoreComments() },
+            playlists = playlists,
+            onDownload = {
+                content?.details?.let { details -> viewModel.downloadVideo(appContext, details) }
+            },
+            onAddToPlaylist = { playlistId ->
+                content?.details?.let { details -> viewModel.addToPlaylist(playlistId, details) }
+            },
+            onCreatePlaylist = { name ->
+                content?.details?.let { details -> viewModel.createPlaylistWith(name, details) }
+            },
+            onEnterPip = { activity?.enterPlayerPip() }
         )
         return
     }
@@ -177,6 +199,16 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
                         error = shortsError,
                         onNeedDetails = { viewModel.openShort(it) },
                         onRetry = { viewModel.loadShorts() }
+                    )
+                    AppTab.Library -> LibraryScreen(
+                        history = history,
+                        playlists = playlists,
+                        downloads = downloads,
+                        onPlayVideo = { viewModel.openVideo(it) },
+                        onPlayDownload = { entry -> viewModel.playDownload(entry) },
+                        onRemoveDownload = { entry -> viewModel.removeDownload(entry) },
+                        onDeletePlaylist = { id -> viewModel.deletePlaylist(id) },
+                        onClearHistory = { viewModel.clearHistory() }
                     )
                     AppTab.Subscriptions -> SubscriptionsScreen(
                         state = subscriptionsFeed,

@@ -2,6 +2,9 @@ package com.kemo1111.kimotube
 
 import android.app.Application
 import com.kemo1111.kimotube.data.NewPipeDownloader
+import com.kemo1111.kimotube.data.Downloads
+import com.kemo1111.kimotube.data.History
+import com.kemo1111.kimotube.data.Playlists
 import com.kemo1111.kimotube.data.Settings
 import com.kemo1111.kimotube.data.Subscriptions
 import org.schabi.newpipe.extractor.NewPipe
@@ -14,6 +17,9 @@ class KimoTubeApp : Application() {
         super.onCreate()
         Settings.init(this)
         Subscriptions.init(this)
+        History.init(this)
+        Playlists.init(this)
+        Downloads.init(this)
         val locale = Locale.getDefault()
         val language = locale.language.ifBlank { "en" }
         val country = locale.country.ifBlank { "US" }

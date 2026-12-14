@@ -54,14 +54,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.kemo1111.kimotube.R
 import com.kemo1111.kimotube.data.Comment
+import com.kemo1111.kimotube.data.Playlist
 import com.kemo1111.kimotube.data.VideoDetails
 import com.kemo1111.kimotube.ui.CommentsUiState
 import com.kemo1111.kimotube.ui.WatchUiState
 import com.kemo1111.kimotube.ui.components.ChannelAvatar
 import com.kemo1111.kimotube.ui.components.ErrorBox
 import com.kemo1111.kimotube.ui.components.LoadingBox
+import com.kemo1111.kimotube.ui.components.AddToPlaylistSheet
 import com.kemo1111.kimotube.ui.components.QualitySheet
-import com.kemo1111.kimotube.ui.components.VideoPlayer
+import com.kemo1111.kimotube.ui.components.SessionVideoPlayer
 import com.kemo1111.kimotube.ui.components.VideoRowItem
 import com.kemo1111.kimotube.ui.findActivity
 import com.kemo1111.kimotube.ui.setPlayerFullscreen
@@ -86,11 +88,17 @@ fun WatchScreen(
     onOpenChannel: () -> Unit,
     onLoadComments: (String) -> Unit,
     onLoadMoreComments: () -> Unit,
+    playlists: List<Playlist>,
+    onDownload: () -> Unit,
+    onAddToPlaylist: (String) -> Unit,
+    onCreatePlaylist: (String) -> Unit,
+    onEnterPip: () -> Unit,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     var fullscreen by remember { mutableStateOf(false) }
     var qualitySheetOpen by remember { mutableStateOf(false) }
+    var playlistSheetOpen by remember { mutableStateOf(false) }
 
     val content = state as? WatchUiState.Content
     val option = content?.selectedOption
@@ -108,12 +116,10 @@ fun WatchScreen(
 
     if (fullscreen && content != null && option != null) {
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-            VideoPlayer(
+            SessionVideoPlayer(
                 option = option,
-                onError = {
-                    fullscreen = false
-                    onRetry()
-                },
+                title = content.details.title,
+                startPositionMs = 0L,
                 zoomable = true,
                 fillScreen = true,
                 modifier = Modifier.fillMaxSize()
@@ -189,9 +195,10 @@ fun WatchScreen(
             ) {
                 when (state) {
                     is WatchUiState.Content -> if (option != null) {
-                        VideoPlayer(
+                        SessionVideoPlayer(
                             option = option,
-                            onError = onRetry,
+                            title = state.details.title,
+                            startPositionMs = 0L,
                             zoomable = true,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -270,7 +277,10 @@ fun WatchScreen(
                         qualityLabel = option?.label,
                         subscribed = subscribed,
                         onSubscribe = onSubscribe,
-                        onOpenChannel = onOpenChannel
+                        onOpenChannel = onOpenChannel,
+                        onDownload = onDownload,
+                        onOpenPlaylists = { playlistSheetOpen = true },
+                        onEnterPip = onEnterPip
                     )
                 }
                 item {
@@ -300,6 +310,21 @@ fun WatchScreen(
         }
     }
 
+    if (playlistSheetOpen && content != null) {
+        AddToPlaylistSheet(
+            playlists = playlists,
+            onPick = {
+                onAddToPlaylist(it)
+                playlistSheetOpen = false
+            },
+            onCreate = {
+                onCreatePlaylist(it)
+                playlistSheetOpen = false
+            },
+            onDismiss = { playlistSheetOpen = false }
+        )
+    }
+
     if (qualitySheetOpen && content != null) {
         QualitySheet(
             options = content.details.options,
@@ -320,6 +345,9 @@ private fun VideoInfoBlock(
     subscribed: Boolean,
     onSubscribe: () -> Unit,
     onOpenChannel: () -> Unit,
+    onDownload: () -> Unit,
+    onOpenPlaylists: () -> Unit,
+    onEnterPip: () -> Unit,
 ) {
     var descriptionExpanded by remember { mutableStateOf(false) }
     Column(
@@ -385,7 +413,13 @@ private fun VideoInfoBlock(
             }
         }
         Spacer(Modifier.height(12.dp))
-        ActionRow(likesText = details.likesText, qualityLabel = qualityLabel)
+        ActionRow(
+            likesText = details.likesText,
+            qualityLabel = qualityLabel,
+            onDownload = onDownload,
+            onOpenPlaylists = onOpenPlaylists,
+            onEnterPip = onEnterPip
+        )
         if (details.description.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
             Surface(
@@ -510,24 +544,32 @@ private fun CommentRow(comment: Comment) {
 }
 
 @Composable
-private fun ActionRow(likesText: String?, qualityLabel: String?) {
+private fun ActionRow(
+    likesText: String?,
+    qualityLabel: String?,
+    onDownload: () -> Unit,
+    onOpenPlaylists: () -> Unit,
+    onEnterPip: () -> Unit,
+) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item { ActionPill(Icons.Filled.ThumbUp, likesText ?: "Like") }
         item { ActionPill(Icons.Filled.Share, "Share") }
-        item { ActionPill(Icons.Filled.Star, "Save") }
         item { ActionPill(Icons.Filled.Settings, qualityLabel ?: "Quality") }
+        item { ActionPill(null, "Download", onDownload) }
+        item { ActionPill(null, "Playlist", onOpenPlaylists) }
+        item { ActionPill(null, "PiP", onEnterPip) }
     }
 }
 
 @Composable
-private fun ActionPill(icon: ImageVector?, label: String) {
+private fun ActionPill(icon: ImageVector?, label: String, onClick: () -> Unit = {}) {
     Surface(
         color = YtSurfaceElevated,
         shape = RoundedCornerShape(20.dp),
-        modifier = Modifier.clickable { }
+        modifier = Modifier.clickable { onClick() }
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

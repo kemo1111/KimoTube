@@ -160,6 +160,17 @@ class YouTubeRepository {
     }
 
 
+    /** Highest-quality single-file stream, the only kind that can be saved as one file. */
+    fun muxedDownloadUrl(videoUrl: String): String? {
+        val extractor = service.getStreamExtractor(videoUrl)
+        val info = StreamInfo.getInfo(extractor)
+        return info.videoStreams
+            .filter { it.isUrl && !it.url.isNullOrBlank() }
+            .sortedByDescending { it.height }
+            .firstOrNull()
+            ?.url
+    }
+
     fun channel(url: String): ChannelPage {
         val extractor = service.getChannelExtractor(url)
         val info = ChannelInfo.getInfo(extractor)

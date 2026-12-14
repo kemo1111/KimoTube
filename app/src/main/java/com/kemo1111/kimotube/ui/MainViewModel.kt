@@ -3,7 +3,18 @@ package com.kemo1111.kimotube.ui
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.content.Context
+import android.net.Uri
 import com.kemo1111.kimotube.data.ChannelHeader
+import com.kemo1111.kimotube.data.DownloadEntry
+import com.kemo1111.kimotube.data.Downloads
+import com.kemo1111.kimotube.data.History
+import com.kemo1111.kimotube.data.PlaybackKind
+import com.kemo1111.kimotube.data.PlaybackOption
+import com.kemo1111.kimotube.data.Playlist
+import com.kemo1111.kimotube.data.Playlists
+import com.kemo1111.kimotube.data.StoredVideo
+import com.kemo1111.kimotube.data.VideoDownloader
 import com.kemo1111.kimotube.data.Comment
 import com.kemo1111.kimotube.data.Feed
 import com.kemo1111.kimotube.data.PlaybackOption
@@ -114,6 +125,18 @@ class MainViewModel : ViewModel() {
     private val _subscribedUrls = MutableStateFlow(Subscriptions.all().map { it.url }.toSet())
     val subscribedUrls: StateFlow<Set<String>> = _subscribedUrls.asStateFlow()
 
+    private val _history = MutableStateFlow(History.all())
+    val history: StateFlow<List<StoredVideo>> = _history.asStateFlow()
+
+    private val _playlists = MutableStateFlow(Playlists.all())
+    val playlists: StateFlow<List<Playlist>> = _playlists.asStateFlow()
+
+    private val _downloads = MutableStateFlow(Downloads.all())
+    val downloads: StateFlow<List<DownloadEntry>> = _downloads.asStateFlow()
+
+    private val _libraryMessage = MutableStateFlow<String?>(null)
+    val libraryMessage: StateFlow<String?> = _libraryMessage.asStateFlow()
+
     private var activeFeed = FeedTarget.Home
     private var lastWatchUrl: String? = null
 
@@ -163,6 +186,18 @@ class MainViewModel : ViewModel() {
         _watch.value = WatchUiState.Loading
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { repository.loadVideo(url) } }
+            result.onSuccess { page ->
+                History.add(
+                    StoredVideo(
+                        url = page.details.url,
+                        title = page.details.title,
+                        channelName = page.details.channelName,
+                        thumbnailUrl = page.details.channelAvatarUrl,
+                        durationText = null,
+                    )
+                )
+                refreshLibrary()
+            }
             _watch.value = result.fold(
                 onSuccess = { page ->
                     WatchUiState.Content(
@@ -337,6 +372,115 @@ class MainViewModel : ViewModel() {
 
     fun refreshSubscriptions() {
         _subscribedUrls.value = Subscriptions.all().map { it.url }.toSet()
+    }
+
+
+    fun refreshLibrary() {
+        _history.value = History.all()
+        _playlists.value = Playlists.all()
+        _downloads.value = Downloads.all()
+    }
+
+    fun consumeLibraryMessage() {
+        _libraryMessage.value = null
+    }
+
+    fun downloadVideo(context: Context, details: VideoDetails) {
+        viewModelScope.launch {
+            val url = withContext(Dispatchers.IO) {
+                runCatching { repository.muxedDownloadUrl(details.url) }.getOrNull()
+            }
+            if (url.isNullOrBlank()) {
+                _libraryMessage.value = "This video has no single-file stream to download."
+                return@launch
+            }
+            val entry = runCatching { VideoDownloader.start(context, details, url) }.getOrNull()
+            refreshLibrary()
+            _libraryMessage.value = if (entry != null) {
+                "Downloading. It appears under Downloads when finished."
+            } else {
+                "Could not start the download."
+            }
+        }
+    }
+
+    fun addToPlaylist(playlistId: String, details: VideoDetails) {
+        Playlists.add(
+            playlistId,
+            StoredVideo(
+                url = details.url,
+                title = details.title,
+                channelName = details.channelName,
+                thumbnailUrl = details.channelAvatarUrl,
+                durationText = null,
+            )
+        )
+        refreshLibrary()
+        _libraryMessage.value = "Added to playlist."
+    }
+
+    fun createPlaylistWith(name: String, details: VideoDetails) {
+        Playlists.create(
+            name,
+            StoredVideo(
+                url = details.url,
+                title = details.title,
+                channelName = details.channelName,
+                thumbnailUrl = details.channelAvatarUrl,
+                durationText = null,
+            )
+        )
+        refreshLibrary()
+        _libraryMessage.value = "Playlist created."
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        Playlists.delete(playlistId)
+        refreshLibrary()
+    }
+
+    fun clearHistory() {
+        History.clear()
+        refreshLibrary()
+    }
+
+    fun removeDownload(entry: DownloadEntry) {
+        runCatching { java.io.File(entry.filePath).delete() }
+        Downloads.remove(entry.videoUrl)
+        refreshLibrary()
+    }
+
+    /** Plays a downloaded file through the same watch screen. */
+    fun playDownload(entry: DownloadEntry) {
+        val file = java.io.File(entry.filePath)
+        if (!file.exists()) {
+            _libraryMessage.value = "That file is gone. Download it again."
+            return
+        }
+        val option = PlaybackOption(
+            id = "file",
+            label = "Downloaded",
+            detail = "plays from this device",
+            kind = PlaybackKind.PROGRESSIVE,
+            videoUrl = Uri.fromFile(file).toString(),
+        )
+        _watch.value = WatchUiState.Content(
+            details = VideoDetails(
+                url = entry.videoUrl,
+                title = entry.title,
+                channelName = entry.channelName,
+                channelUrl = "",
+                channelAvatarUrl = entry.thumbnailUrl,
+                viewsText = "",
+                ageText = "Downloaded",
+                likesText = null,
+                subscribersText = null,
+                description = "Saved on this device.",
+                options = listOf(option),
+            ),
+            related = emptyList(),
+            selectedOptionId = "file",
+        )
     }
 
     private fun initialOptionId(options: List<PlaybackOption>): String {
