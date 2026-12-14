@@ -14,8 +14,8 @@ android {
         applicationId = "com.kemo1111.kimotube"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.2.0"
+        versionCode = 4
+        versionName = "0.2.1"
     }
 
     buildTypes {

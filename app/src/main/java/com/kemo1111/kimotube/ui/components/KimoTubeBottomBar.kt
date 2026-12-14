@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.HorizontalDivider
@@ -26,7 +27,7 @@ import com.kemo1111.kimotube.ui.theme.YtTextSecondary
 
 @Composable
 fun KimoTubeBottomBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
-    Column(modifier = Modifier.background(YtBackground)) {
+    Column(modifier = Modifier.background(YtBackground).navigationBarsPadding()) {
         HorizontalDivider(thickness = 0.5.dp, color = YtDivider)
         Row(
             modifier = Modifier
