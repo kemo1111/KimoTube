@@ -1,8 +1,27 @@
 package com.kemo1111.kimotube.data
 
-enum class PlaybackType { HLS, DASH, PROGRESSIVE }
+enum class PlaybackKind { AUTO_HLS, AUTO_DASH, PROGRESSIVE, MERGED, AUDIO_ONLY }
 
-data class PlaybackSource(val url: String, val type: PlaybackType)
+/**
+ * One entry of the quality menu.
+ *
+ * PROGRESSIVE and MERGED options play a concrete stream; AUTO_* hand YouTube's adaptive
+ * manifest to the player; AUDIO_ONLY plays sound with no picture.
+ */
+data class PlaybackOption(
+    val id: String,
+    val label: String,
+    val detail: String,
+    val kind: PlaybackKind,
+    val videoUrl: String? = null,
+    val audioUrl: String? = null,
+    val height: Int = 0,
+    val fps: Int = 0,
+    val bitrateKbps: Int = 0,
+    val videoOnly: Boolean = false,
+) {
+    val isAudioOnly: Boolean get() = kind == PlaybackKind.AUDIO_ONLY
+}
 
 data class VideoCard(
     val url: String,
@@ -28,7 +47,7 @@ data class VideoDetails(
     val likesText: String?,
     val subscribersText: String?,
     val description: String,
-    val sources: List<PlaybackSource>,
+    val options: List<PlaybackOption>,
 )
 
 data class VideoPage(val details: VideoDetails, val related: List<VideoCard>)

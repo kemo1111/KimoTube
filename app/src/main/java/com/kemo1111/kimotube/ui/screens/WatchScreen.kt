@@ -1,5 +1,6 @@
 package com.kemo1111.kimotube.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,17 +23,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -40,16 +44,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kemo1111.kimotube.R
 import com.kemo1111.kimotube.data.VideoDetails
 import com.kemo1111.kimotube.ui.WatchUiState
 import com.kemo1111.kimotube.ui.components.ChannelAvatar
 import com.kemo1111.kimotube.ui.components.ErrorBox
 import com.kemo1111.kimotube.ui.components.LoadingBox
+import com.kemo1111.kimotube.ui.components.QualitySheet
 import com.kemo1111.kimotube.ui.components.VideoPlayer
 import com.kemo1111.kimotube.ui.components.VideoRowItem
+import com.kemo1111.kimotube.ui.findActivity
+import com.kemo1111.kimotube.ui.setPlayerFullscreen
 import com.kemo1111.kimotube.ui.theme.YtBackground
 import com.kemo1111.kimotube.ui.theme.YtDivider
 import com.kemo1111.kimotube.ui.theme.YtRed
@@ -57,13 +67,97 @@ import com.kemo1111.kimotube.ui.theme.YtSurfaceElevated
 import com.kemo1111.kimotube.ui.theme.YtTextPrimary
 import com.kemo1111.kimotube.ui.theme.YtTextSecondary
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WatchScreen(
     state: WatchUiState,
     onBack: () -> Unit,
     onVideoClick: (String) -> Unit,
     onRetry: () -> Unit,
+    onSelectQuality: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    var fullscreen by remember { mutableStateOf(false) }
+    var qualitySheetOpen by remember { mutableStateOf(false) }
+
+    val content = state as? WatchUiState.Content
+    val option = content?.selectedOption
+
+    DisposableEffect(fullscreen) {
+        activity?.setPlayerFullscreen(fullscreen)
+        onDispose { activity?.setPlayerFullscreen(false) }
+    }
+
+    BackHandler(enabled = fullscreen) { fullscreen = false }
+
+    if (fullscreen && content != null && option != null) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            VideoPlayer(
+                option = option,
+                onError = {
+                    fullscreen = false
+                    onRetry()
+                },
+                zoomable = true,
+                fillScreen = true,
+                modifier = Modifier.fillMaxSize()
+            )
+            IconButton(
+                onClick = { fullscreen = false },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x66000000))
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_fullscreen_exit),
+                    contentDescription = "Exit fullscreen",
+                    tint = Color.White
+                )
+            }
+            Surface(
+                color = Color(0x99000000),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(8.dp)
+                    .clickable { qualitySheetOpen = true }
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = option.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+        if (qualitySheetOpen) {
+            QualitySheet(
+                options = content.details.options,
+                selectedId = content.selectedOptionId,
+                onSelect = {
+                    onSelectQuality(it)
+                    qualitySheetOpen = false
+                },
+                onDismiss = { qualitySheetOpen = false }
+            )
+        }
+        return
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -77,7 +171,14 @@ fun WatchScreen(
                     .background(Color.Black)
             ) {
                 when (state) {
-                    is WatchUiState.Content -> PlayerSection(state.details)
+                    is WatchUiState.Content -> if (option != null) {
+                        VideoPlayer(
+                            option = option,
+                            onError = onRetry,
+                            zoomable = true,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                     is WatchUiState.Loading -> LoadingBox(modifier = Modifier.align(Alignment.Center))
                     is WatchUiState.Error -> Text(
                         text = state.message,
@@ -89,6 +190,7 @@ fun WatchScreen(
                     )
                     WatchUiState.Idle -> Unit
                 }
+
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
@@ -103,12 +205,49 @@ fun WatchScreen(
                         tint = Color.White
                     )
                 }
+
+                if (state is WatchUiState.Content && option != null) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            color = Color(0x99000000),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.clickable { qualitySheetOpen = true }
+                        ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        IconButton(
+                            onClick = { fullscreen = true },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x99000000))
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_fullscreen),
+                                contentDescription = "Fullscreen",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
         when (state) {
             is WatchUiState.Content -> {
-                item { VideoInfoBlock(state.details) }
+                item { VideoInfoBlock(state.details, option?.label) }
                 if (state.related.isNotEmpty()) {
                     item {
                         Box(
@@ -128,31 +267,22 @@ fun WatchScreen(
             WatchUiState.Idle -> Unit
         }
     }
-}
 
-@Composable
-private fun PlayerSection(details: VideoDetails) {
-    var sourceIndex by remember(details.url) { mutableIntStateOf(0) }
-    val source = details.sources.getOrNull(sourceIndex)
-    if (source == null) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                text = "No playable stream for this video.",
-                color = YtTextSecondary,
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-    } else {
-        VideoPlayer(
-            source = source,
-            onError = { if (sourceIndex < details.sources.lastIndex) sourceIndex += 1 },
-            modifier = Modifier.fillMaxSize()
+    if (qualitySheetOpen && content != null) {
+        QualitySheet(
+            options = content.details.options,
+            selectedId = content.selectedOptionId,
+            onSelect = {
+                onSelectQuality(it)
+                qualitySheetOpen = false
+            },
+            onDismiss = { qualitySheetOpen = false }
         )
     }
 }
 
 @Composable
-private fun VideoInfoBlock(details: VideoDetails) {
+private fun VideoInfoBlock(details: VideoDetails, qualityLabel: String?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -205,7 +335,7 @@ private fun VideoInfoBlock(details: VideoDetails) {
             }
         }
         Spacer(Modifier.height(12.dp))
-        ActionRow(likesText = details.likesText)
+        ActionRow(likesText = details.likesText, qualityLabel = qualityLabel)
         if (details.description.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
             Surface(color = YtSurfaceElevated, shape = RoundedCornerShape(12.dp)) {
@@ -223,15 +353,15 @@ private fun VideoInfoBlock(details: VideoDetails) {
 }
 
 @Composable
-private fun ActionRow(likesText: String?) {
+private fun ActionRow(likesText: String?, qualityLabel: String?) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item { ActionPill(Icons.Filled.ThumbUp, likesText ?: "Like") }
         item { ActionPill(Icons.Filled.Share, "Share") }
-        item { ActionPill(null, "Download") }
         item { ActionPill(Icons.Filled.Star, "Save") }
+        item { ActionPill(Icons.Filled.Settings, qualityLabel ?: "Quality") }
     }
 }
 

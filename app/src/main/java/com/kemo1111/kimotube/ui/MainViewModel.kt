@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kemo1111.kimotube.data.Feed
+import com.kemo1111.kimotube.data.PlaybackOption
+import com.kemo1111.kimotube.data.Settings
 import com.kemo1111.kimotube.data.VideoCard
 import com.kemo1111.kimotube.data.VideoDetails
 import com.kemo1111.kimotube.data.YouTubeRepository
@@ -18,6 +20,7 @@ import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import java.io.IOException
+import kotlin.math.abs
 
 sealed interface FeedUiState {
     data object Loading : FeedUiState
@@ -33,7 +36,15 @@ sealed interface WatchUiState {
     data object Idle : WatchUiState
     data object Loading : WatchUiState
     data class Error(val message: String) : WatchUiState
-    data class Content(val details: VideoDetails, val related: List<VideoCard>) : WatchUiState
+    data class Content(
+        val details: VideoDetails,
+        val related: List<VideoCard>,
+        val selectedOptionId: String,
+    ) : WatchUiState {
+        val selectedOption: PlaybackOption?
+            get() = details.options.firstOrNull { it.id == selectedOptionId }
+                ?: details.options.firstOrNull()
+    }
 }
 
 private enum class FeedTarget { Home, Search }
@@ -50,6 +61,18 @@ class MainViewModel : ViewModel() {
 
     private val _watch = MutableStateFlow<WatchUiState>(WatchUiState.Idle)
     val watch: StateFlow<WatchUiState> = _watch.asStateFlow()
+
+    private val _shorts = MutableStateFlow<List<VideoCard>>(emptyList())
+    val shorts: StateFlow<List<VideoCard>> = _shorts.asStateFlow()
+
+    private val _shortsLoading = MutableStateFlow(false)
+    val shortsLoading: StateFlow<Boolean> = _shortsLoading.asStateFlow()
+
+    private val _shortsError = MutableStateFlow<String?>(null)
+    val shortsError: StateFlow<String?> = _shortsError.asStateFlow()
+
+    private val _shortDetails = MutableStateFlow<Map<String, VideoDetails>>(emptyMap())
+    val shortDetails: StateFlow<Map<String, VideoDetails>> = _shortDetails.asStateFlow()
 
     private var activeFeed = FeedTarget.Home
     private var lastWatchUrl: String? = null
@@ -101,7 +124,13 @@ class MainViewModel : ViewModel() {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { repository.loadVideo(url) } }
             _watch.value = result.fold(
-                onSuccess = { WatchUiState.Content(it.details, it.related) },
+                onSuccess = { page ->
+                    WatchUiState.Content(
+                        details = page.details,
+                        related = page.related,
+                        selectedOptionId = initialOptionId(page.details.options),
+                    )
+                },
                 onFailure = { WatchUiState.Error(it.readableMessage()) }
             )
         }
@@ -113,6 +142,59 @@ class MainViewModel : ViewModel() {
 
     fun closeVideo() {
         _watch.value = WatchUiState.Idle
+    }
+
+    /** Remember the quality the user picked and apply it to the video on screen now. */
+    fun selectQuality(optionId: String) {
+        Settings.preferredQuality = optionId
+        val current = _watch.value
+        if (current is WatchUiState.Content) {
+            _watch.value = current.copy(selectedOptionId = optionId)
+        }
+    }
+
+    fun loadShorts() {
+        if (_shortsLoading.value) return
+        _shortsLoading.value = true
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { repository.loadShorts() } }
+            result.fold(
+                onSuccess = { cards ->
+                    if (cards.isNotEmpty()) _shorts.value = cards
+                    _shortsError.value = null
+                },
+                onFailure = { _shortsError.value = it.readableMessage() }
+            )
+            _shortsLoading.value = false
+        }
+    }
+
+    fun openShort(url: String) {
+        if (_shortDetails.value.containsKey(url)) return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { repository.loadVideo(url) } }
+            result.onSuccess { page ->
+                _shortDetails.value = _shortDetails.value + (url to page.details)
+            }
+        }
+    }
+
+    private fun initialOptionId(options: List<PlaybackOption>): String {
+        if (options.isEmpty()) return Settings.QUALITY_AUTO
+        val preference = Settings.preferredQuality
+        if (preference == Settings.QUALITY_AUTO) {
+            return options.firstOrNull { it.id == Settings.QUALITY_AUTO }?.id ?: options.first().id
+        }
+        options.firstOrNull { it.id == preference }?.let { return it.id }
+        if (preference == Settings.QUALITY_AUDIO) {
+            return options.firstOrNull { it.isAudioOnly }?.id ?: options.first().id
+        }
+        val wanted = preference.drop(1).toIntOrNull() ?: return options.first().id
+        return options
+            .filter { it.height > 0 }
+            .minByOrNull { abs(it.height - wanted) }
+            ?.id
+            ?: options.first().id
     }
 
     private fun stateFor(target: FeedTarget): FeedUiState = when (target) {

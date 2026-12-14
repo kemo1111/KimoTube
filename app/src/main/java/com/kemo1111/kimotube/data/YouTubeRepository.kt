@@ -113,6 +113,31 @@ class YouTubeRepository {
         )
     }
 
+    /**
+     * Shorts feed: short videos gathered from a couple of searches, since YouTube does not
+     * expose a public shorts endpoint through the extractor.
+     */
+    fun loadShorts(): List<VideoCard> {
+        val seen = LinkedHashMap<String, VideoCard>()
+        for (query in SHORTS_QUERIES) {
+            try {
+                val extractor = service.getSearchExtractor(query)
+                extractor.fetchPage()
+                for (item in extractor.initialPage.items) {
+                    val stream = item as? StreamInfoItem ?: continue
+                    val looksShort = stream.isShortFormContent ||
+                        (stream.duration in 1..MAX_SHORT_SECONDS)
+                    if (!looksShort) continue
+                    val card = stream.toCard()
+                    seen.putIfAbsent(card.url, card)
+                }
+            } catch (failure: Throwable) {
+                Log.w(TAG, "Shorts search failed", failure)
+            }
+        }
+        return seen.values.toList()
+    }
+
     fun loadVideo(url: String): VideoPage {
         val extractor = service.getStreamExtractor(url)
         val info = StreamInfo.getInfo(extractor)
@@ -141,17 +166,101 @@ class YouTubeRepository {
     }
 
     private fun StreamInfo.toDetails(requestedUrl: String): VideoDetails {
-        val sources = ArrayList<PlaybackSource>()
-        hlsUrl?.takeIf { it.isNotBlank() }?.let { sources.add(PlaybackSource(it, PlaybackType.HLS)) }
-        dashMpdUrl?.takeIf { it.isNotBlank() }
-            ?.let { sources.add(PlaybackSource(it, PlaybackType.DASH)) }
+        val options = ArrayList<PlaybackOption>()
+
+        val hls = hlsUrl?.takeIf { it.isNotBlank() }
+        val dash = dashMpdUrl?.takeIf { it.isNotBlank() }
+        when {
+            hls != null -> options.add(
+                PlaybackOption(
+                    id = Settings.QUALITY_AUTO,
+                    label = "Auto",
+                    detail = "Adapts to your connection",
+                    kind = PlaybackKind.AUTO_HLS,
+                    videoUrl = hls,
+                )
+            )
+            dash != null -> options.add(
+                PlaybackOption(
+                    id = Settings.QUALITY_AUTO,
+                    label = "Auto",
+                    detail = "Adapts to your connection",
+                    kind = PlaybackKind.AUTO_DASH,
+                    videoUrl = dash,
+                )
+            )
+        }
+
+        val playableAudio = audioStreams.filter { it.isUrl && !it.url.isNullOrBlank() }
+        val bestAudio = playableAudio.maxByOrNull { it.averageBitrate }
+        val audioKbps = (bestAudio?.averageBitrate ?: 0) / 1000
+
+        val seenHeights = HashSet<Int>()
+        videoOnlyStreams
+            .filter { it.isUrl && !it.url.isNullOrBlank() && it.height > 0 }
+            .sortedWith(
+                compareByDescending<org.schabi.newpipe.extractor.stream.VideoStream> { it.height }
+                    .thenByDescending { it.fps }
+            )
+            .forEach { video ->
+                if (!seenHeights.add(video.height)) return@forEach
+                val audioUrl = bestAudio?.url ?: return@forEach
+                val fpsText = if (video.fps > 30) video.fps.toString() else ""
+                val parts = ArrayList<String>()
+                if (video.fps > 0) parts.add("${video.fps} fps")
+                if (video.bitrate > 0) parts.add("${video.bitrate / 1000} kbps")
+                parts.add("video + audio")
+                options.add(
+                    PlaybackOption(
+                        id = "v${video.height}",
+                        label = "${video.height}p$fpsText",
+                        detail = parts.joinToString(" · "),
+                        kind = PlaybackKind.MERGED,
+                        videoUrl = video.url,
+                        audioUrl = audioUrl,
+                        height = video.height,
+                        fps = video.fps,
+                        bitrateKbps = video.bitrate / 1000,
+                        videoOnly = true,
+                    )
+                )
+            }
+
         videoStreams
-            .filter { it.isUrl }
+            .filter { it.isUrl && !it.url.isNullOrBlank() && it.height > 0 }
             .sortedByDescending { it.height }
-            .firstOrNull()
-            ?.url
-            ?.takeIf { it.isNotBlank() }
-            ?.let { sources.add(PlaybackSource(it, PlaybackType.PROGRESSIVE)) }
+            .forEach { video ->
+                if (!seenHeights.add(video.height)) return@forEach
+                options.add(
+                    PlaybackOption(
+                        id = "m${video.height}",
+                        label = "${video.height}p",
+                        detail = "single file · ${video.bitrate / 1000} kbps",
+                        kind = PlaybackKind.PROGRESSIVE,
+                        videoUrl = video.url,
+                        height = video.height,
+                        fps = video.fps,
+                        bitrateKbps = video.bitrate / 1000,
+                    )
+                )
+            }
+
+        bestAudio?.url?.takeIf { it.isNotBlank() }?.let { audioUrl ->
+            options.add(
+                PlaybackOption(
+                    id = Settings.QUALITY_AUDIO,
+                    label = "Audio only",
+                    detail = "$audioKbps kbps · no video",
+                    kind = PlaybackKind.AUDIO_ONLY,
+                    audioUrl = audioUrl,
+                    bitrateKbps = audioKbps,
+                )
+            )
+        }
+
+        if (options.isEmpty()) {
+            throw IllegalStateException("YouTube returned no playable streams for this video")
+        }
 
         return VideoDetails(
             url = requestedUrl,
@@ -167,7 +276,7 @@ class YouTubeRepository {
                 null
             },
             description = description?.content.orEmpty(),
-            sources = sources
+            options = options,
         )
     }
 
@@ -188,6 +297,10 @@ class YouTubeRepository {
             "trending_gaming",
             "trending_podcasts_episodes",
         )
+
+        private const val MAX_SHORT_SECONDS = 90L
+
+        private val SHORTS_QUERIES = listOf("#shorts", "shorts")
 
         private val HOME_QUERIES = listOf(
             "trending videos",
