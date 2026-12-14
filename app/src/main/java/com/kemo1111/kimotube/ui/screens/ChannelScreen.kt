@@ -43,7 +43,9 @@ import coil.compose.AsyncImage
 import com.kemo1111.kimotube.data.ChannelHeader
 import com.kemo1111.kimotube.ui.ChannelUiState
 import com.kemo1111.kimotube.ui.components.ChannelAvatar
+import com.kemo1111.kimotube.ui.components.EmptyState
 import com.kemo1111.kimotube.ui.components.ErrorBox
+import com.kemo1111.kimotube.ui.components.FeedSkeleton
 import com.kemo1111.kimotube.ui.components.LoadingBox
 import com.kemo1111.kimotube.ui.components.VideoCardItem
 import com.kemo1111.kimotube.ui.theme.YtBackground
@@ -119,10 +121,20 @@ fun ChannelScreen(
         }
 
         when (state) {
-            is ChannelUiState.Loading -> item { LoadingBox() }
+            is ChannelUiState.Loading -> item { FeedSkeleton(rows = 3) }
             is ChannelUiState.Error -> item { ErrorBox(message = state.message, onRetry = onRetry) }
             is ChannelUiState.Content -> {
                 item { ChannelHeaderBlock(state.header, subscribed, onSubscribe) }
+                if (state.videos.isEmpty()) {
+                    item {
+                        EmptyState(
+                            title = "No videos yet",
+                            message = "This channel has not posted a public video.",
+                            actionLabel = "Refresh",
+                            onAction = onRefresh
+                        )
+                    }
+                }
                 items(state.videos, key = { it.url }) { card ->
                     VideoCardItem(card = card, onClick = { onVideoClick(card.url) })
                 }

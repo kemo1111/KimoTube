@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -308,7 +310,12 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
                 .padding(innerPadding)
                 .background(YtBackground)
         ) {
-            if (searchOpen) {
+            Crossfade(
+                targetState = if (searchOpen) "search" else tab.name,
+                animationSpec = tween(durationMillis = 160),
+                label = "content"
+            ) { current ->
+            if (current == "search") {
                 SearchScreen(
                     state = searchState,
                     hasQuery = query.isNotBlank(),
@@ -364,6 +371,7 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
                         onRetry = { viewModel.loadSubscriptionsFeed() }
                     )
                 }
+            }
             }
         }
     }

@@ -19,7 +19,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kemo1111.kimotube.ui.FeedUiState
+import com.kemo1111.kimotube.ui.components.EmptyState
 import com.kemo1111.kimotube.ui.components.ErrorBox
+import com.kemo1111.kimotube.ui.components.FeedSkeleton
 import com.kemo1111.kimotube.ui.components.LoadingBox
 import com.kemo1111.kimotube.ui.components.VideoRowItem
 import com.kemo1111.kimotube.ui.theme.YtBackground
@@ -58,11 +60,16 @@ fun SearchScreen(
     ) {
         when {
             !hasQuery -> Hint("Search for anything on YouTube.")
-            state is FeedUiState.Loading -> LoadingBox()
+            state is FeedUiState.Loading -> FeedSkeleton(rows = 6, compact = true)
             state is FeedUiState.Error -> ErrorBox(message = state.message, onRetry = onRetry)
             state is FeedUiState.Content -> {
                 if (state.items.isEmpty()) {
-                    Hint("No results.")
+                    EmptyState(
+                        title = "No results",
+                        message = "Nothing matched that search. Try different words.",
+                        actionLabel = "Search again",
+                        onAction = onRefresh
+                    )
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(state.items, key = { it.url }) { card ->

@@ -21,7 +21,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.kemo1111.kimotube.ui.FeedUiState
+import com.kemo1111.kimotube.ui.components.EmptyState
 import com.kemo1111.kimotube.ui.components.ErrorBox
+import com.kemo1111.kimotube.ui.components.FeedSkeleton
 import com.kemo1111.kimotube.ui.components.LoadingBox
 import com.kemo1111.kimotube.ui.components.VideoCardItem
 import com.kemo1111.kimotube.ui.theme.YtBackground
@@ -95,7 +97,7 @@ fun SubscriptionsScreen(
                 )
             }
             when (state) {
-                is FeedUiState.Loading -> item { LoadingBox() }
+                is FeedUiState.Loading -> item { FeedSkeleton(rows = 4) }
                 is FeedUiState.Error -> item { ErrorBox(message = state.message, onRetry = onRetry) }
                 is FeedUiState.Content -> {
                     items(state.items, key = { it.url }) { card ->
@@ -103,11 +105,11 @@ fun SubscriptionsScreen(
                     }
                     if (state.items.isEmpty()) {
                         item {
-                            Text(
-                                text = "Nothing new from your channels right now.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = YtTextSecondary,
-                                modifier = Modifier.padding(24.dp)
+                            EmptyState(
+                                title = "Nothing new",
+                                message = "Your channels have not posted anything new yet.",
+                                actionLabel = "Refresh",
+                                onAction = onRefresh
                             )
                         }
                     }

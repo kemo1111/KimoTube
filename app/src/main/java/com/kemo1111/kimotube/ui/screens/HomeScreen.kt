@@ -26,7 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.kemo1111.kimotube.ui.FeedUiState
+import com.kemo1111.kimotube.ui.components.EmptyState
 import com.kemo1111.kimotube.ui.components.ErrorBox
+import com.kemo1111.kimotube.ui.components.FeedSkeleton
 import com.kemo1111.kimotube.ui.components.LoadingBox
 import com.kemo1111.kimotube.ui.components.VideoCardItem
 import com.kemo1111.kimotube.ui.theme.YtBackground
@@ -81,18 +83,17 @@ fun HomeScreen(
         ) {
             item { CategoryChips(onCategoryClick) }
             when (state) {
-                is FeedUiState.Loading -> item { LoadingBox() }
+                is FeedUiState.Loading -> item { FeedSkeleton(rows = 4) }
                 is FeedUiState.Error -> item { ErrorBox(message = state.message, onRetry = onRetry) }
                 is FeedUiState.Content -> {
                     if (state.items.isEmpty()) {
                         item {
-                            Box(modifier = Modifier.fillMaxWidth().padding(32.dp)) {
-                                Text(
-                                    text = "Nothing to show yet.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = YtTextPrimary
-                                )
-                            }
+                            EmptyState(
+                                title = "Nothing to show yet",
+                                message = "YouTube came back with an empty feed. Pull down to try again.",
+                                actionLabel = "Refresh",
+                                onAction = onRefresh
+                            )
                         }
                     }
                     items(state.items, key = { it.url }) { card ->
