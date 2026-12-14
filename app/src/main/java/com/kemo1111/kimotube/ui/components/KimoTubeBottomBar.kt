@@ -44,7 +44,7 @@ fun KimoTubeBottomBar(selected: AppTab, onSelect: (AppTab) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
-                        imageVector = if (isSelected) tab.selectedIcon else tab.icon,
+                        imageVector = tab.icon,
                         contentDescription = tab.label,
                         tint = if (isSelected) YtTextPrimary else YtTextSecondary,
                         modifier = Modifier.size(24.dp)

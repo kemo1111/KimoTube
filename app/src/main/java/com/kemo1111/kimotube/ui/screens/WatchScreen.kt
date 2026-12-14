@@ -22,9 +22,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -231,13 +230,13 @@ private fun ActionRow(likesText: String?) {
     ) {
         item { ActionPill(Icons.Filled.ThumbUp, likesText ?: "Like") }
         item { ActionPill(Icons.Filled.Share, "Share") }
-        item { ActionPill(Icons.Filled.Download, "Download") }
-        item { ActionPill(Icons.Filled.BookmarkBorder, "Save") }
+        item { ActionPill(null, "Download") }
+        item { ActionPill(Icons.Filled.Star, "Save") }
     }
 }
 
 @Composable
-private fun ActionPill(icon: ImageVector, label: String) {
+private fun ActionPill(icon: ImageVector?, label: String) {
     Surface(
         color = YtSurfaceElevated,
         shape = RoundedCornerShape(20.dp),
@@ -247,13 +246,15 @@ private fun ActionPill(icon: ImageVector, label: String) {
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = YtTextPrimary,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(6.dp))
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = YtTextPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+            }
             Text(
                 text = label,
                 color = YtTextPrimary,
