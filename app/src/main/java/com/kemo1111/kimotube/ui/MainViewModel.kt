@@ -17,7 +17,6 @@ import com.kemo1111.kimotube.data.StoredVideo
 import com.kemo1111.kimotube.data.VideoDownloader
 import com.kemo1111.kimotube.data.Comment
 import com.kemo1111.kimotube.data.Feed
-import com.kemo1111.kimotube.data.PlaybackOption
 import com.kemo1111.kimotube.data.Settings
 import com.kemo1111.kimotube.data.Subscription
 import com.kemo1111.kimotube.data.Subscriptions
