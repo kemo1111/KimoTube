@@ -2,9 +2,12 @@ package com.kemo1111.kimotube.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -24,6 +27,7 @@ import com.kemo1111.kimotube.ui.screens.HomeScreen
 import com.kemo1111.kimotube.ui.screens.ChannelScreen
 import com.kemo1111.kimotube.ui.screens.LibraryScreen
 import com.kemo1111.kimotube.ui.screens.SearchScreen
+import com.kemo1111.kimotube.ui.screens.SettingsScreen
 import com.kemo1111.kimotube.ui.screens.ShortsScreen
 import com.kemo1111.kimotube.ui.screens.SubscriptionsScreen
 import com.kemo1111.kimotube.ui.screens.WatchScreen
@@ -50,6 +54,7 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
 
     var tab by remember { mutableStateOf(AppTab.Home) }
     var channelUrl by remember { mutableStateOf<String?>(null) }
+    var settingsOpen by remember { mutableStateOf(false) }
     val appContext = LocalContext.current
     val activity = remember(appContext) { appContext.findActivity() }
     var searchOpen by remember { mutableStateOf(false) }
@@ -59,6 +64,7 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
     val inChannel = channelUrl != null
 
     BackHandler(enabled = watching) { viewModel.closeVideo() }
+    BackHandler(enabled = !watching && settingsOpen) { settingsOpen = false }
     BackHandler(enabled = !watching && inChannel) {
         channelUrl = null
         viewModel.closeChannel()
@@ -75,6 +81,49 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
             AppTab.Library -> viewModel.refreshLibrary()
             else -> Unit
         }
+    }
+
+    if (settingsOpen) {
+        val themeMode by viewModel.themeMode.collectAsState()
+        val quality by viewModel.qualityPreference.collectAsState()
+        val localePreference by viewModel.localePreference.collectAsState()
+        val filter by viewModel.searchFilter.collectAsState()
+        val sort by viewModel.searchSort.collectAsState()
+        Column(modifier = Modifier.fillMaxSize().background(YtBackground)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { settingsOpen = false }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            ) {
+                androidx.compose.material3.Icon(
+                    imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = com.kemo1111.kimotube.ui.theme.YtTextPrimary
+                )
+                androidx.compose.material3.Text(
+                    text = "Back",
+                    style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                    color = com.kemo1111.kimotube.ui.theme.YtTextPrimary,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+            SettingsScreen(
+                themeMode = themeMode,
+                quality = quality,
+                languageCountry = localePreference,
+                contentFilter = filter,
+                sort = sort,
+                onTheme = { viewModel.setTheme(it) },
+                onQuality = { viewModel.setDefaultQuality(it) },
+                onLocale = { viewModel.setLocale(it) },
+                onContentFilter = { viewModel.setSearchPreferences(it, sort) },
+                onSort = { viewModel.setSearchPreferences(filter, it) },
+                onClearCache = { viewModel.clearCache(appContext) }
+            )
+        }
+        return
     }
 
     if (watching) {
@@ -116,7 +165,21 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
             onCreatePlaylist = { name ->
                 content?.details?.let { details -> viewModel.createPlaylistWith(name, details) }
             },
-            onEnterPip = { activity?.enterPlayerPip() }
+            onEnterPip = { activity?.enterPlayerPip() },
+            onShare = {
+                val details = content?.details
+                if (details != null) {
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_TEXT, details.url)
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, details.title)
+                    }
+                    appContext.startActivity(
+                        android.content.Intent.createChooser(send, "Share video")
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
         )
         return
     }
@@ -153,7 +216,8 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
                     onCloseSearch = {
                         searchOpen = false
                         query = ""
-                    }
+                    },
+                    onOpenSettings = { settingsOpen = true }
                 )
             }
         },

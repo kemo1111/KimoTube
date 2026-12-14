@@ -93,6 +93,7 @@ fun WatchScreen(
     onAddToPlaylist: (String) -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onEnterPip: () -> Unit,
+    onShare: () -> Unit,
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -280,7 +281,8 @@ fun WatchScreen(
                         onOpenChannel = onOpenChannel,
                         onDownload = onDownload,
                         onOpenPlaylists = { playlistSheetOpen = true },
-                        onEnterPip = onEnterPip
+                        onEnterPip = onEnterPip,
+                        onShare = onShare
                     )
                 }
                 item {
@@ -348,6 +350,7 @@ private fun VideoInfoBlock(
     onDownload: () -> Unit,
     onOpenPlaylists: () -> Unit,
     onEnterPip: () -> Unit,
+    onShare: () -> Unit,
 ) {
     var descriptionExpanded by remember { mutableStateOf(false) }
     Column(
@@ -418,7 +421,8 @@ private fun VideoInfoBlock(
             qualityLabel = qualityLabel,
             onDownload = onDownload,
             onOpenPlaylists = onOpenPlaylists,
-            onEnterPip = onEnterPip
+            onEnterPip = onEnterPip,
+            onShare = onShare
         )
         if (details.description.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
@@ -550,13 +554,14 @@ private fun ActionRow(
     onDownload: () -> Unit,
     onOpenPlaylists: () -> Unit,
     onEnterPip: () -> Unit,
+    onShare: () -> Unit,
 ) {
     LazyRow(
         contentPadding = PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item { ActionPill(Icons.Filled.ThumbUp, likesText ?: "Like") }
-        item { ActionPill(Icons.Filled.Share, "Share") }
+        item { ActionPill(Icons.Filled.Share, "Share", onShare) }
         item { ActionPill(Icons.Filled.Settings, qualityLabel ?: "Quality") }
         item { ActionPill(null, "Download", onDownload) }
         item { ActionPill(null, "Playlist", onOpenPlaylists) }

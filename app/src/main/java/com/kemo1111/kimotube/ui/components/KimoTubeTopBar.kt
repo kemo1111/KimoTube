@@ -18,7 +18,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,6 +47,7 @@ fun KimoTubeTopBar(
     onSubmit: () -> Unit,
     onOpenSearch: () -> Unit,
     onCloseSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -122,10 +123,10 @@ fun KimoTubeTopBar(
                     tint = YtTextPrimary
                 )
             }
-            IconButton(onClick = { }) {
+            IconButton(onClick = onOpenSettings) {
                 Icon(
-                    imageVector = Icons.Filled.Notifications,
-                    contentDescription = "Notifications",
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = "Settings",
                     tint = YtTextPrimary
                 )
             }

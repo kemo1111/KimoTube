@@ -97,8 +97,13 @@ class YouTubeRepository {
         return Feed(seen.values.toList(), primaryNext != null)
     }
 
-    fun search(query: String): Feed {
-        val extractor = service.getSearchExtractor(query)
+    fun search(
+        query: String,
+        contentFilter: String = "all",
+        sortFilter: String = "relevance",
+    ): Feed {
+        val filters = if (contentFilter == "all") emptyList() else listOf(contentFilter)
+        val extractor = service.getSearchExtractor(query, filters, sortFilter)
         extractor.fetchPage()
         return toFeed(extractor, extractor.initialPage)
     }

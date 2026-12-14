@@ -5,6 +5,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,11 +26,13 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         setContent {
-            KimoTubeTheme {
+            val viewModel: com.kemo1111.kimotube.ui.MainViewModel = viewModel()
+            val themeMode by viewModel.themeMode.collectAsState()
+            KimoTubeTheme(mode = themeMode) {
                 androidx.compose.foundation.layout.Box(
                     modifier = Modifier.fillMaxSize().background(YtBackground)
                 ) {
-                    KimoTubeRoot()
+                    KimoTubeRoot(viewModel)
                 }
             }
         }

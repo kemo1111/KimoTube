@@ -29,6 +29,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ExtractionException
@@ -124,6 +127,23 @@ class MainViewModel : ViewModel() {
     private val _subscribedUrls = MutableStateFlow(Subscriptions.all().map { it.url }.toSet())
     val subscribedUrls: StateFlow<Set<String>> = _subscribedUrls.asStateFlow()
 
+    private val _themeMode = MutableStateFlow(Settings.themeMode)
+    val themeMode: StateFlow<String> = _themeMode.asStateFlow()
+
+    private val _qualityPreference = MutableStateFlow(Settings.preferredQuality)
+    val qualityPreference: StateFlow<String> = _qualityPreference.asStateFlow()
+
+    private val _localePreference = MutableStateFlow(
+        if (Settings.contentLanguage.isBlank()) "" else Settings.contentLanguage + "|" + Settings.contentCountry
+    )
+    val localePreference: StateFlow<String> = _localePreference.asStateFlow()
+
+    private val _searchFilter = MutableStateFlow(Settings.searchContentFilter)
+    val searchFilter: StateFlow<String> = _searchFilter.asStateFlow()
+
+    private val _searchSort = MutableStateFlow(Settings.searchSort)
+    val searchSort: StateFlow<String> = _searchSort.asStateFlow()
+
     private val _history = MutableStateFlow(History.all())
     val history: StateFlow<List<StoredVideo>> = _history.asStateFlow()
 
@@ -158,7 +178,15 @@ class MainViewModel : ViewModel() {
         activeFeed = FeedTarget.Search
         _search.value = FeedUiState.Loading
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { repository.search(query) } }
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    repository.search(
+                        query = query,
+                        contentFilter = Settings.searchContentFilter,
+                        sortFilter = Settings.searchSort,
+                    )
+                }
+            }
             _search.value = result.toFeedState()
         }
     }
@@ -480,6 +508,51 @@ class MainViewModel : ViewModel() {
             related = emptyList(),
             selectedOptionId = "file",
         )
+    }
+
+
+    fun setTheme(mode: String) {
+        Settings.themeMode = mode
+        _themeMode.value = mode
+    }
+
+    fun setDefaultQuality(optionId: String) {
+        Settings.preferredQuality = optionId
+        _qualityPreference.value = optionId
+    }
+
+    fun setLocale(preference: String) {
+        val parts = preference.split("|")
+        val language = parts.getOrNull(0).orEmpty()
+        val country = parts.getOrNull(1).orEmpty()
+        Settings.contentLanguage = language
+        Settings.contentCountry = country
+        _localePreference.value = preference
+        val downloader = NewPipe.getDownloader() ?: return
+        if (language.isBlank() || country.isBlank()) {
+            val locale = java.util.Locale.getDefault()
+            NewPipe.init(
+                downloader,
+                Localization(locale.language.ifBlank { "en" }, locale.country.ifBlank { "US" }),
+                ContentCountry(locale.country.ifBlank { "US" })
+            )
+        } else {
+            NewPipe.init(downloader, Localization(language, country), ContentCountry(country))
+        }
+    }
+
+    fun setSearchPreferences(contentFilter: String, sort: String) {
+        Settings.searchContentFilter = contentFilter
+        Settings.searchSort = sort
+        _searchFilter.value = contentFilter
+        _searchSort.value = sort
+    }
+
+    fun clearCache(context: Context) {
+        val files = context.cacheDir.listFiles()
+        var removed = 0
+        files?.forEach { file -> if (file.deleteRecursively()) removed++ }
+        _libraryMessage.value = "Cleared " + removed + " cached files."
     }
 
     private fun initialOptionId(options: List<PlaybackOption>): String {
