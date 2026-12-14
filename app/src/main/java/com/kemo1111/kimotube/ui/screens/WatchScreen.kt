@@ -123,6 +123,9 @@ fun WatchScreen(
                 startPositionMs = 0L,
                 zoomable = true,
                 fillScreen = true,
+                fullscreen = true,
+                onToggleFullscreen = { fullscreen = false },
+                onEnterPip = onEnterPip,
                 modifier = Modifier.fillMaxSize()
             )
             IconButton(
@@ -143,8 +146,8 @@ fun WatchScreen(
                 color = Color(0x99000000),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
+                    .align(Alignment.TopStart)
+                    .padding(start = 60.dp, top = 10.dp)
                     .clickable { qualitySheetOpen = true }
             ) {
                 Row(
@@ -201,6 +204,9 @@ fun WatchScreen(
                             title = state.details.title,
                             startPositionMs = 0L,
                             zoomable = true,
+                            fullscreen = false,
+                            onToggleFullscreen = { fullscreen = true },
+                            onEnterPip = onEnterPip,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -232,39 +238,20 @@ fun WatchScreen(
                 }
 
                 if (state is WatchUiState.Content && option != null) {
-                    Row(
+                    Surface(
+                        color = Color(0x99000000),
+                        shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .align(Alignment.TopEnd)
+                            .padding(top = 46.dp, end = 6.dp)
+                            .clickable { qualitySheetOpen = true }
                     ) {
-                        Surface(
-                            color = Color(0x99000000),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.clickable { qualitySheetOpen = true }
-                        ) {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        IconButton(
-                            onClick = { fullscreen = true },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x99000000))
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_fullscreen),
-                                contentDescription = "Fullscreen",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
                     }
                 }
             }
