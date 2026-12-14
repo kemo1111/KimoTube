@@ -1,5 +1,6 @@
 package com.kemo1111.kimotube.ui
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kemo1111.kimotube.data.Feed
@@ -12,7 +13,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.ExtractionException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import java.io.IOException
 
 sealed interface FeedUiState {
     data object Loading : FeedUiState
@@ -128,8 +133,20 @@ class MainViewModel : ViewModel() {
     )
 }
 
-internal fun Throwable.readableMessage(): String = when (this) {
-    is ReCaptchaException ->
-        "YouTube asked for a verification step. Wait a few minutes and try again."
-    else -> message?.takeIf { it.isNotBlank() } ?: "Could not reach YouTube."
+internal fun Throwable.readableMessage(): String {
+    Log.e("KimoTube", "YouTube request failed", this)
+    return when (this) {
+        is ReCaptchaException ->
+            "YouTube wants to check this isn't a bot. Try again in a few minutes."
+        is AgeRestrictedContentException ->
+            "This video is age-restricted, so it can't play here."
+        is ContentNotAvailableException ->
+            "This video isn't available any more."
+        is ExtractionException ->
+            "YouTube returned something unexpected. Tap Retry."
+        is IOException ->
+            "No internet connection. Check your network and tap Retry."
+        else ->
+            "Something went wrong talking to YouTube. Tap Retry."
+    }
 }

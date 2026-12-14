@@ -1,5 +1,6 @@
 package com.kemo1111.kimotube.data
 
+import android.util.Log
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.ListExtractor
@@ -11,8 +12,11 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 /**
  * Talks to YouTube through NewPipe Extractor.
  *
- * One feed session is kept at a time (home or search) so that "load more" can
- * continue the list the user is looking at.
+ * Two things matter here and are easy to get wrong:
+ *  - a list extractor must have fetchPage() called before getInitialPage(), otherwise the
+ *    internal response object is still null and every item lookup throws;
+ *  - YouTube's own trending kiosk is not always available, so the home feed falls back to a
+ *    blend of search feeds instead of showing an error.
  */
 class YouTubeRepository {
 
@@ -22,31 +26,72 @@ class YouTubeRepository {
     private var nextPage: Page? = null
 
     fun loadHome(): Feed {
-        return try {
-            loadTrending()
-        } catch (trendingFailure: Throwable) {
-            try {
-                search(HOME_FALLBACK_QUERY)
-            } catch (searchFailure: Throwable) {
-                trendingFailure.addSuppressed(searchFailure)
-                throw trendingFailure
-            }
-        }
+        kioskFeed()?.let { return it }
+        return blendedSearchFeed()
     }
 
-    private fun loadTrending(): Feed {
-        val kioskList = service.kioskList
-        val kioskId = kioskList.availableKiosks.firstOrNull { it.equals("Trending", ignoreCase = true) }
-            ?: kioskList.availableKiosks.firstOrNull()
-            ?: throw IllegalStateException("YouTube returned no kiosks")
-        @Suppress("UNCHECKED_CAST")
-        val extractor = kioskList.getExtractorById(kioskId, null) as? ListExtractor<InfoItem>
-            ?: throw IllegalStateException("Kiosk \"$kioskId\" is not a list")
-        return toFeed(extractor, extractor.initialPage)
+    /** YouTube's trending kiosks, most representative first. */
+    private fun kioskFeed(): Feed? {
+        for (kioskId in HOME_KIOSKS) {
+            try {
+                val extractor = service.kioskList.getExtractorById(kioskId, null)
+                    as? ListExtractor<InfoItem> ?: continue
+                extractor.fetchPage()
+                val page = extractor.initialPage
+                val items = page.items.mapNotNull { (it as? StreamInfoItem)?.toCard() }
+                if (items.isNotEmpty()) {
+                    listExtractor = extractor
+                    nextPage = page.nextPage
+                    return Feed(items, page.nextPage != null)
+                }
+                Log.i(TAG, "Kiosk $kioskId returned no items")
+            } catch (failure: Throwable) {
+                Log.w(TAG, "Kiosk $kioskId unavailable", failure)
+            }
+        }
+        return null
+    }
+
+    /**
+     * Home feed built from a few broad searches, merged and de-duplicated. Each search is
+     * independent, so one failing query does not empty the feed.
+     */
+    private fun blendedSearchFeed(): Feed {
+        val seen = LinkedHashMap<String, VideoCard>()
+        var primaryExtractor: ListExtractor<InfoItem>? = null
+        var primaryNext: Page? = null
+        var lastFailure: Throwable? = null
+
+        for (query in HOME_QUERIES) {
+            try {
+                val extractor = service.getSearchExtractor(query)
+                extractor.fetchPage()
+                val page = extractor.initialPage
+                if (primaryExtractor == null) {
+                    primaryExtractor = extractor
+                    primaryNext = page.nextPage
+                }
+                for (item in page.items) {
+                    val card = (item as? StreamInfoItem)?.toCard() ?: continue
+                    seen.putIfAbsent(card.url, card)
+                }
+            } catch (failure: Throwable) {
+                lastFailure = failure
+                Log.w(TAG, "Home search \"$query\" failed", failure)
+            }
+        }
+
+        if (seen.isEmpty()) {
+            throw lastFailure ?: IllegalStateException("YouTube returned no videos")
+        }
+        listExtractor = primaryExtractor
+        nextPage = primaryNext
+        return Feed(seen.values.toList(), primaryNext != null)
     }
 
     fun search(query: String): Feed {
         val extractor = service.getSearchExtractor(query)
+        extractor.fetchPage()
         return toFeed(extractor, extractor.initialPage)
     }
 
@@ -74,7 +119,8 @@ class YouTubeRepository {
         val related = try {
             extractor.relatedStreams?.items.orEmpty()
                 .mapNotNull { (it as? StreamInfoItem)?.toCard() }
-        } catch (ignored: Throwable) {
+        } catch (failure: Throwable) {
+            Log.w(TAG, "Related videos unavailable", failure)
             emptyList()
         }
         return VideoPage(details = info.toDetails(url), related = related)
@@ -99,10 +145,12 @@ class YouTubeRepository {
         hlsUrl?.takeIf { it.isNotBlank() }?.let { sources.add(PlaybackSource(it, PlaybackType.HLS)) }
         dashMpdUrl?.takeIf { it.isNotBlank() }
             ?.let { sources.add(PlaybackSource(it, PlaybackType.DASH)) }
-        val muxed = videoStreams
+        videoStreams
             .filter { it.isUrl }
             .sortedByDescending { it.height }
-        muxed.firstOrNull()?.url?.takeIf { it.isNotBlank() }
+            .firstOrNull()
+            ?.url
+            ?.takeIf { it.isNotBlank() }
             ?.let { sources.add(PlaybackSource(it, PlaybackType.PROGRESSIVE)) }
 
         return VideoDetails(
@@ -131,6 +179,20 @@ class YouTubeRepository {
     }
 
     companion object {
-        private const val HOME_FALLBACK_QUERY = "trending videos"
+        private const val TAG = "YouTubeRepository"
+
+        private val HOME_KIOSKS = listOf(
+            "Trending",
+            "trending_movies_and_shows",
+            "trending_music",
+            "trending_gaming",
+            "trending_podcasts_episodes",
+        )
+
+        private val HOME_QUERIES = listOf(
+            "trending videos",
+            "popular music",
+            "live news",
+        )
     }
 }
