@@ -14,9 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,11 +77,5 @@ fun VideoRowItem(card: VideoCard, onClick: () -> Unit, modifier: Modifier = Modi
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Icon(
-            imageVector = Icons.Filled.MoreVert,
-            contentDescription = null,
-            tint = YtTextPrimary,
-            modifier = Modifier.size(18.dp)
-        )
     }
 }

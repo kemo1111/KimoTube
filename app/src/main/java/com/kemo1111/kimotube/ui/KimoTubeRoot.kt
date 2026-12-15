@@ -31,6 +31,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.Player
 import com.kemo1111.kimotube.ui.components.KimoTubeBottomBar
 import com.kemo1111.kimotube.ui.components.MiniPlayerBar
+import com.kemo1111.kimotube.ui.components.ScreenTopBar
 import com.kemo1111.kimotube.ui.components.rememberPlaybackController
 import com.kemo1111.kimotube.ui.components.KimoTubeTopBar
 import com.kemo1111.kimotube.ui.screens.HomeScreen
@@ -123,25 +124,7 @@ fun KimoTubeRoot(viewModel: MainViewModel = viewModel()) {
         val filter by viewModel.searchFilter.collectAsState()
         val sort by viewModel.searchSort.collectAsState()
         Column(modifier = Modifier.fillMaxSize().background(YtBackground)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { settingsOpen = false }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-            ) {
-                androidx.compose.material3.Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = com.kemo1111.kimotube.ui.theme.YtTextPrimary
-                )
-                androidx.compose.material3.Text(
-                    text = "Back",
-                    style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                    color = com.kemo1111.kimotube.ui.theme.YtTextPrimary,
-                    modifier = Modifier.padding(start = 8.dp)
-                )
-            }
+            ScreenTopBar(title = "Settings", onBack = { settingsOpen = false })
             SettingsScreen(
                 themeMode = themeMode,
                 quality = quality,

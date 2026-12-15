@@ -47,6 +47,7 @@ import com.kemo1111.kimotube.ui.components.EmptyState
 import com.kemo1111.kimotube.ui.components.ErrorBox
 import com.kemo1111.kimotube.ui.components.FeedSkeleton
 import com.kemo1111.kimotube.ui.components.LoadingBox
+import com.kemo1111.kimotube.ui.components.ScreenTopBar
 import com.kemo1111.kimotube.ui.components.VideoCardItem
 import com.kemo1111.kimotube.ui.theme.YtBackground
 import com.kemo1111.kimotube.ui.theme.YtRed
@@ -68,6 +69,11 @@ fun ChannelScreen(
     onLoadMore: () -> Unit,
 ) {
     val pullState = rememberPullToRefreshState()
+    Column(modifier = Modifier.fillMaxSize().background(YtBackground)) {
+    ScreenTopBar(
+        title = (state as? ChannelUiState.Content)?.header?.name ?: "Channel",
+        onBack = onBack
+    )
     PullToRefreshBox(
         isRefreshing = refreshing,
         onRefresh = onRefresh,
@@ -89,7 +95,6 @@ fun ChannelScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(YtBackground)
-            .statusBarsPadding()
             .navigationBarsPadding()
     ) {
         item {
@@ -101,20 +106,6 @@ fun ChannelScreen(
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
-                    )
-                }
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(4.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x66000000))
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White
                     )
                 }
             }
@@ -147,6 +138,7 @@ fun ChannelScreen(
             }
             ChannelUiState.Idle -> Unit
         }
+    }
     }
     }
 }

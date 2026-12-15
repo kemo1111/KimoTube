@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.kemo1111.kimotube.ui.components.EmptyState
 import com.kemo1111.kimotube.data.DownloadEntry
 import com.kemo1111.kimotube.data.Playlist
 import com.kemo1111.kimotube.data.StoredVideo
@@ -87,7 +88,10 @@ fun LibraryScreen(
         when (tab) {
             LibraryTab.History -> {
                 if (history.isEmpty()) {
-                    EmptyHint("Videos you watch show up here.")
+                    EmptyState(
+                        title = "No history yet",
+                        message = "Videos you watch show up here."
+                    )
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item {
@@ -108,7 +112,10 @@ fun LibraryScreen(
             }
             LibraryTab.Playlists -> {
                 if (playlists.isEmpty()) {
-                    EmptyHint("Save a video to a playlist from its watch screen.")
+                    EmptyState(
+                        title = "No playlists yet",
+                        message = "Save a video to a playlist from its watch screen."
+                    )
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(playlists, key = { it.id }) { playlist ->
@@ -139,7 +146,10 @@ fun LibraryScreen(
             }
             LibraryTab.Downloads -> {
                 if (downloads.isEmpty()) {
-                    EmptyHint("Download a video from its watch screen to watch it offline.")
+                    EmptyState(
+                        title = "No downloads yet",
+                        message = "Download a video from its watch screen to watch it offline."
+                    )
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(downloads, key = { it.videoUrl }) { entry ->
@@ -159,16 +169,6 @@ fun LibraryScreen(
     }
 }
 
-@Composable
-private fun EmptyHint(text: String) {
-    Box(modifier = Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = YtTextSecondary
-        )
-    }
-}
 
 @Composable
 private fun RowActions(label: String, onClick: () -> Unit) {
